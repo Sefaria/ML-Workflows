@@ -190,3 +190,17 @@ def test_merged_spelling_variants_are_one_answer(tokenizer):
     out = rt.score([{"surface": 'ר"ש', "before": "אמר", "after": "אבגד"}])[0]
     top = out["senses"][0] if out["senses"][0]["sense"] is not None else next(g for g in out["senses"] if g["sense"] is not None)
     assert {r["text"] for r in top["readings"]} == {"רבי יהודה", "רבי יהודא"}
+
+
+def test_the_tokenizer_is_read_from_tokenizer_json_so_its_pre_tokenizer_is_kept(tmp_path):
+    from tokenizers import Regex, Tokenizer, models, pre_tokenizers
+
+    from roshei_tevot.steps.encoding import load_tokenizer
+
+    vocab = {"[PAD]": 0, "[UNK]": 1, "[CLS]": 2, "[SEP]": 3, "[MASK]": 4, 'ר"ש': 5, "אמר": 6}
+    tk = Tokenizer(models.WordPiece(vocab, unk_token="[UNK]"))
+    tk.pre_tokenizer = pre_tokenizers.Split(Regex(r"[א-ת]+(?:[\"'][א-ת]+)?"), behavior="removed", invert=True)      # keeps `ר"ש` whole, like BEREL's
+    tk.save(str(tmp_path / "tokenizer.json"))
+    tok = load_tokenizer(str(tmp_path))
+    assert tok.tokenize('אמר ר"ש') == ["אמר", 'ר"ש']                  # a generic BertTokenizer built from the vocabulary would split the abbreviation
+    assert "<abbr>" in tok.get_vocab() and "</abbr>" in tok.get_vocab()

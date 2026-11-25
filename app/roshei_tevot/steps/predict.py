@@ -31,7 +31,7 @@ import torch
 
 from .book_tables import FILE as BOOK_TABLES_FILE, BookTables
 from .citations import expand as citation_readings
-from .encoding import collate_candidates, collate_queries, encode_candidate, encode_query
+from .encoding import collate_candidates, collate_queries, encode_candidate, encode_query, load_tokenizer
 from .index import ExpansionIndex, number_reading, prior
 from .nonabbrev import is_non_abbreviation
 from .vendor.detect import detect, parses
@@ -61,7 +61,7 @@ class RosheiTevot:
     @classmethod
     def from_pretrained(cls, path: str, device: str = "cpu", prior_weight: Optional[float] = None, threads: Optional[int] = None) -> "RosheiTevot":
         """`path`: a folder laid out as in the module docstring, or a Hugging Face repo id (downloaded with `huggingface_hub.snapshot_download`, needs a login for a private repo)."""
-        from transformers import AutoModel, AutoTokenizer
+        from transformers import AutoModel
 
         if threads:
             torch.set_num_threads(threads)
@@ -74,7 +74,7 @@ class RosheiTevot:
         if config.get("architecture", "siamese") != "siamese":
             raise ValueError("Only a siamese model can be run from an index of expansion embeddings.")
         model = AutoModel.from_pretrained(str(folder), add_pooling_layer=False)
-        tokenizer = AutoTokenizer.from_pretrained(str(folder))
+        tokenizer = load_tokenizer(str(folder))               # from tokenizer.json: transformers 5's AutoTokenizer would ignore its pre-tokenizer (see encoding.load_tokenizer)
         index = ExpansionIndex.load(str(folder / "index"))
         senses_file = folder / "senses.json"
         senses = json.loads(senses_file.read_text()) if senses_file.exists() else {}
