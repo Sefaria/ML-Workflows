@@ -10,6 +10,7 @@ The model only RANKS the readings it is given, so the folder holds more than wei
     index/lexicon.json, index/embeddings.npy                                      the lexicon (which readings a token can have, with library frequencies) and one embedding per reading
     senses.json                                                                   key -> sense index -> {label, texts, expansions}: readings of one sense (spelling variants) are one answer
     train_counts.json                                                             key -> reading -> number of training examples it labels (the frequency prior; optional)
+    book_tables.json                                                              per-book tables: the readings a book uses for its own abbreviations (optional, see book_tables.py)
 
 What happens to a text, in order (each step is something the model does not do for itself):
   1. `find`: detect tokens that look like abbreviations (prefix letters allowed), clean quote marks, drop letter and divine names written with gershayim (nonabbrev.py).
@@ -19,6 +20,7 @@ What happens to a text, in order (each step is something the model does not do f
   3. query: the token wrapped in the `<abbr>` markers, 200 words either side (`CONTEXT_WORDS`), no title / category (empty `| `); the model pools over the marked span.
   4. score: softmax over `logit_scale * cosine + prior_weight * log(1 + count)`, `count` = how many TRAIN-set examples of the key the reading labels (`train_counts.json`), as in the
      evaluation. A reading the training set never saw has count 0 and is therefore pushed down by up to `prior_weight * log(1 + the other readings' counts)`: that is the price of the prior.
+     With a `book` that has a table (book_tables.py) its readings of the token are added as candidates and boosted (`score(rows with "book")`, `expand(text, book=...)`).
   5. senses: probabilities of readings of one sense class are summed and the classes ranked.
 """
 import json
@@ -27,6 +29,7 @@ from typing import Optional
 
 import torch
 
+from .book_tables import FILE as BOOK_TABLES_FILE, BookTables
 from .citations import expand as citation_readings
 from .encoding import collate_candidates, collate_queries, encode_candidate, encode_query
 from .index import ExpansionIndex, number_reading, prior
@@ -44,11 +47,12 @@ COUNTS_FILE = "train_counts.json"
 
 class RosheiTevot:
     def __init__(self, model, tokenizer, config: dict, index: ExpansionIndex, senses: Optional[dict] = None,
-                 prior_weight: Optional[float] = None, device: str = "cpu", train_counts: Optional[dict] = None):
+                 prior_weight: Optional[float] = None, device: str = "cpu", train_counts: Optional[dict] = None, book_tables: Optional[BookTables] = None):
         self.model, self.tokenizer, self.index, self.senses = model.to(device).eval(), tokenizer, index, senses or {}
         self.pooling = config.get("pooling", "span")
         self.scale = float(config["logit_scale"])
         self.train_counts = train_counts or {}
+        self.book_tables = book_tables or BookTables()           # per-book tables (book_tables.py), used for a row that names its `book`
         self.prior_weight = prior_weight if prior_weight is not None else (DEFAULT_PRIOR_WEIGHT if self.train_counts else 0.0)       # no counts: the model alone
         self.device = device
         self._embeddings: dict[str, torch.Tensor] = {}           # readings the index lacks (citation readings), embedded on demand
@@ -76,7 +80,7 @@ class RosheiTevot:
         senses = json.loads(senses_file.read_text()) if senses_file.exists() else {}
         counts_file = folder / COUNTS_FILE
         counts = json.loads(counts_file.read_text()) if counts_file.exists() else {}
-        return cls(model, tokenizer, config, index, senses, prior_weight, device, counts)
+        return cls(model, tokenizer, config, index, senses, prior_weight, device, counts, BookTables.load(folder / BOOK_TABLES_FILE))
 
     def train_count(self, surface: str, reading: str) -> int:
         """How many training examples of this token's key the reading labels (the key may be the token itself or its prefix-stripped form; a prefixed reading counts as its bare one).
@@ -166,11 +170,19 @@ class RosheiTevot:
         pattern = {} if (numeral_value(clean(surface)) is not None or surface.endswith("'")) else citation_readings(surface)
         return {**pattern, **self.index.lexicon.candidates(surface)}
 
-    def score(self, rows: list[dict], prior_weight: Optional[float] = None) -> list[dict]:
-        """rows: [{surface, before, after}] -> per row {senses: [sense groups, best first], n_readings} (no senses when the lexicon offers nothing for the token)."""
+    def score(self, rows: list[dict], prior_weight: Optional[float] = None, book_tables: Optional[BookTables] = None) -> list[dict]:
+        """rows: [{surface, before, after, book?}] -> per row {senses: [sense groups, best first], n_readings} (no senses when the lexicon offers nothing for the token).
+        A row with a `book` that has a table (`self.book_tables`, or `book_tables` given here) also gets the book's readings of the token as candidates and their boost."""
         w = self.prior_weight if prior_weight is None else prior_weight
+        tables = self.book_tables if book_tables is None else book_tables
         results: list[dict] = [{"senses": [], "n_readings": 0} for _ in rows]
-        live = [(i, found) for i, r in enumerate(rows) if (found := self.candidates(r["surface"]))]
+        live = []
+        for i, r in enumerate(rows):
+            found = self.candidates(r["surface"])
+            if tables and r.get("book"):
+                found = tables.inject(r["book"], r["surface"], found)
+            if found:
+                live.append((i, found))
         if not live:
             return results
         queries = self._encode_queries([rows[i] for i, _ in live])
@@ -178,6 +190,8 @@ class RosheiTevot:
             texts = list(found)
             counts = [self.train_count(rows[i]["surface"], t) for t in texts] if self.train_counts else [found[t] for t in texts]      # without the table: library frequencies (they do not help, see the model card)
             logits = self.scale * (self._expansion_vectors(texts) @ q) + w * torch.tensor([prior(c) for c in counts])
+            if tables and rows[i].get("book"):
+                logits = logits + torch.tensor(tables.extra(rows[i]["book"], rows[i]["surface"], texts))
             probs = torch.softmax(logits, dim=0).tolist()
             results[i] = {"senses": self._describe(rows[i]["surface"], dict(zip(texts, probs)), found), "n_readings": len(texts)}
         return results
@@ -196,10 +210,11 @@ class RosheiTevot:
             offset += len(line) + 1
         return "\n".join(lines), tokens
 
-    def expand(self, text: str, prior_weight: Optional[float] = None) -> dict:
-        """{text (cleaned), tokens: [{surface, start, end, senses, n_readings, ...}]}; `senses[0]` is the answer (`senses[0]["text"]` its most likely spelling)."""
+    def expand(self, text: str, prior_weight: Optional[float] = None, book: Optional[str] = None) -> dict:
+        """{text (cleaned), tokens: [{surface, start, end, senses, n_readings, ...}]}; `senses[0]` is the answer (`senses[0]["text"]` its most likely spelling).
+        `book`: the English index title of the text's book, to use its table when it has one (see book_tables.py)."""
         cleaned, tokens = self.find(text)
-        rows = [{"surface": t["surface"], "before": cleaned[:t["start"]], "after": cleaned[t["end"]:]} for t in tokens]
+        rows = [{"surface": t["surface"], "before": cleaned[:t["start"]], "after": cleaned[t["end"]:], "book": book} for t in tokens]
         for t, res in zip(tokens, self.score(rows, prior_weight)):
             t.update(res)
         return {"text": cleaned, "tokens": tokens}

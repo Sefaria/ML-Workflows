@@ -10,6 +10,7 @@ Needs `gcloud` logged in (the model, the index and the dataset's train.jsonl are
 The release holds, so that the model, its lexicon and the code that makes candidates can never be paired wrongly:
     <model files>                    config.json, model.safetensors, tokenizer, roshei_tevot_config.json   (runs/<run>/final)
     index/lexicon.json, embeddings.npy   the lexicon and one embedding per reading                          (index/<index>)
+    book_tables.json                 per-book tables (--book-tables; optional)                                   (experiments/book_prior/export_book_tables.py in Sefaria/translation-engine)
     senses.json, train_counts.json   sense classes and the frequency prior's counts, from the dataset's train rows   (collect_tables)
     roshei_tevot/                    the inference code: predict.py, index.py, encoding.py, nonabbrev.py, citations.py, vendor/   (copied from steps/)
     README.md                        the model card (--card)
@@ -25,7 +26,7 @@ from pathlib import Path
 
 BUCKET = "gs://sefaria-ml-models/roshei-tevot"
 STEPS = Path(__file__).parent / "steps"
-CODE = ["predict.py", "index.py", "encoding.py", "nonabbrev.py", "citations.py"]      # data.py, model.py, training.py, evaluation.py stay: they need the training stack
+CODE = ["predict.py", "book_tables.py", "index.py", "encoding.py", "nonabbrev.py", "citations.py"]      # data.py, model.py, training.py, evaluation.py stay: they need the training stack
 
 
 def build_senses(lines) -> dict:
@@ -63,7 +64,20 @@ def gcloud(*args: str) -> None:
     subprocess.run(["gcloud", "storage", *args], check=True)
 
 
-def assemble(run: str, index: str, dataset: str, card: Path, out: Path) -> Path:
+def copy_code(out: Path) -> None:
+    """(Re)write the folder's `roshei_tevot/` package from steps/."""
+    code = out / "roshei_tevot"
+    shutil.rmtree(code, ignore_errors=True)
+    (code / "vendor").mkdir(parents=True)
+    (code / "__init__.py").write_text("")
+    for name in CODE:
+        shutil.copyfile(STEPS / name, code / name)
+    for f in (STEPS / "vendor").iterdir():
+        if f.is_file():
+            shutil.copyfile(f, code / "vendor" / f.name)
+
+
+def assemble(run: str, index: str, dataset: str, card: Path, out: Path, book_tables: Path = None) -> Path:
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
@@ -78,14 +92,9 @@ def assemble(run: str, index: str, dataset: str, card: Path, out: Path) -> Path:
         raise RuntimeError("could not read train.jsonl from the dataset")
     (out / "senses.json").write_text(json.dumps(senses, ensure_ascii=False), encoding="utf-8")
     (out / "train_counts.json").write_text(json.dumps(counts, ensure_ascii=False), encoding="utf-8")
-    code = out / "roshei_tevot"
-    (code / "vendor").mkdir(parents=True)
-    (code / "__init__.py").write_text("")
-    for name in CODE:
-        shutil.copyfile(STEPS / name, code / name)
-    for f in (STEPS / "vendor").iterdir():
-        if f.is_file():
-            shutil.copyfile(f, code / "vendor" / f.name)
+    copy_code(out)
+    if book_tables:
+        shutil.copyfile(book_tables, out / "book_tables.json")
     shutil.copyfile(card, out / "README.md")
     return out
 
@@ -110,16 +119,26 @@ for t in result["tokens"]:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--run", required=True, help="run name under gs://sefaria-ml-models/roshei-tevot/runs/ (its final/ is the model)")
-    p.add_argument("--index", required=True, help="index name under .../index/ (embeddings.npy + lexicon.json built from that model)")
-    p.add_argument("--dataset", required=True, help="gs:// folder of the dataset the model was trained on (its train.jsonl gives the sense classes)")
-    p.add_argument("--card", required=True, type=Path, help="the model card, copied as README.md")
-    p.add_argument("--out", required=True, type=Path, help="folder to assemble the release in (replaced)")
+    p.add_argument("--run", help="run name under gs://sefaria-ml-models/roshei-tevot/runs/ (its final/ is the model)")
+    p.add_argument("--index", help="index name under .../index/ (embeddings.npy + lexicon.json built from that model)")
+    p.add_argument("--dataset", help="gs:// folder of the dataset the model was trained on (its train.jsonl gives the sense classes)")
+    p.add_argument("--card", type=Path, help="the model card, copied as README.md")
+    p.add_argument("--out", type=Path, help="folder to assemble the release in (replaced)")
     p.add_argument("--upload", metavar="REPO", help="after checking, upload the folder to this Hugging Face model repo")
     p.add_argument("--message", default="", help="commit message for the upload")
+    p.add_argument("--book-tables", type=Path, help="book_tables.json to ship in the release (per-book tables, see steps/book_tables.py)")
+    p.add_argument("--refresh", type=Path, metavar="FOLDER", help="only rewrite the code (and --book-tables) of an existing release folder; needs no gcloud, uploads nothing")
     p.add_argument("--no-verify", action="store_true")
     a = p.parse_args()
-    out = assemble(a.run, a.index, a.dataset, a.card, a.out)
+    if a.refresh:
+        copy_code(a.refresh)
+        if a.book_tables:
+            shutil.copyfile(a.book_tables, a.refresh / "book_tables.json")
+        print("refreshed", a.refresh)
+        return
+    if not (a.run and a.index and a.dataset and a.card and a.out):
+        p.error("--run, --index, --dataset, --card and --out are required (unless --refresh)")
+    out = assemble(a.run, a.index, a.dataset, a.card, a.out, a.book_tables)
     if not a.no_verify:
         verify(out)
     print("release folder:", out)

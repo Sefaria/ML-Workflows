@@ -118,3 +118,52 @@ def test_train_counts_switch_the_default_prior_on_and_a_reading_never_seen_in_tr
     row = [{"surface": 'ר"ש', "before": "א", "after": "ב"}]
     share = lambda r: next(g["probability"] for g in r["senses"] if g["text"] == "רבי יוסי")       # noqa: E731
     assert share(counted.score(row)[0]) > share(plain.score(row)[0])
+
+
+# ---- per-book tables -------------------------------------------------------------------------------------------------------------
+
+from roshei_tevot.steps.book_tables import BookTables, same_reading  # noqa: E402
+
+
+def test_same_reading_folds_spelling_and_never_merges_blocked_pairs():
+    assert same_reading('ר"ש', "אמר רבי", "אמר רבינו") is True
+    assert same_reading('ר"ש', "אמר רבי", "אמר רב") is False
+
+
+def test_a_books_table_adds_its_readings_as_candidates_and_boosts_them(tokenizer):
+    rt = make(tokenizer)
+    tables = BookTables.single("Some Book", {'ר"ש': ["רבי שמעון"]}, boost=100.0)
+    row = {"surface": 'ר"ש', "before": "אמר", "after": "אבגד"}
+    plain = rt.score([row], book_tables=tables)[0]
+    booked = rt.score([{**row, "book": "Some Book"}], book_tables=tables)[0]
+    other = rt.score([{**row, "book": "Other Book"}], book_tables=tables)[0]
+    assert booked["n_readings"] == plain["n_readings"] + 1 == other["n_readings"] + 1      # the table's reading is offered only for its book
+    assert booked["senses"][0]["text"] == "רבי שמעון"
+    assert booked["senses"][0]["probability"] > 0.99
+
+
+def test_expand_takes_a_book_and_nothing_changes_without_a_table(tokenizer):
+    rt = make(tokenizer)
+    rt.book_tables = BookTables.single("Some Book", {'ר"ש': ["רבי שמעון"]}, boost=100.0)
+    with_book = next(t for t in rt.expand('אמר ר"ש אבגד', book="Some Book")["tokens"] if t["surface"] == 'ר"ש')
+    without = next(t for t in rt.expand('אמר ר"ש אבגד')["tokens"] if t["surface"] == 'ר"ש')
+    assert with_book["senses"][0]["text"] == "רבי שמעון"
+    assert without["n_readings"] == 4
+
+
+def test_a_family_table_serves_every_member_and_layers_under_a_volumes_own():
+    family = {"title": "family:F", "family_members": ["F on A", "F on B"], "table": {'ר"ש': ["רבי שמעון"], 'ע"ש': ["על שם"]}, "table_boost": 4.0, "table_inject": True}
+    own = {"title": "F on B", "table": {'ע"ש': ["עין שם"]}, "table_boost": 2.0, "table_inject": True}
+    tables = BookTables([family, own])
+    assert tables.knows("F on A") and tables.knows("F on B") and not tables.knows("G")
+    assert tables.prior("F on A") is family
+    layered = tables.prior("F on B")
+    assert layered["table"]['ע"ש'] == ["עין שם", "על שם"] and layered["table"]['ר"ש'] == ["רבי שמעון"]      # its own reading first
+    assert layered["table_boost"] == 4.0
+
+
+def test_book_tables_load_from_a_file(tmp_path):
+    (tmp_path / "book_tables.json").write_text('[{"title": "Some Book", "table": {"ר\\"ש": ["רבי שמעון"]}, "table_boost": 4.0, "table_inject": true}]', encoding="utf-8")
+    tables = BookTables.load(tmp_path / "book_tables.json", tmp_path / "missing.json")
+    assert tables.knows("Some Book")
+    assert tables.extra("Some Book", 'ר"ש', ["רבי שמעון", "רבי יוסי"]) == [4.0, 0.0]
