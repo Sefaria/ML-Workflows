@@ -20,60 +20,65 @@ File format (`book_tables.json`): a list of priors, each
 """
 import json
 import math
+import re
 from pathlib import Path
 from typing import Iterable, Optional
 
 from .vendor.detect import parses
-from .vendor.spelling import same_expansion
+from .vendor.hebrew import medial
 
 FILE = "book_tables.json"
-_PREFIX = "ובהכלמשד"
-
-# Word pairs that must never count as the same reading although the fuzzy spelling rule (spelling.same_expansion) would merge them: `אמר רבי` vs `אמר רב`,
-# `בית שמאי` vs `בית שמואל`, `בפרשת` vs `בפרק`. Found by auditing 1,130 fuzzy-only agreements of a 1,500-passage comparison run.
-BLOCK = {frozenset(p) for p in [("רבי", "רב"), ("שמאי", "שמואל"), ("פורים", "פרט"), ("פרשת", "פרק"), ("רבן", "רב"), ("אין", "אם"), ("יוסי", "יוסף"),
-                                ("יהודה", "יהושע"), ("אליעזר", "אלעזר"), ("שמעון", "שמואל")]}
-# Spelling / title variants of one word that are one reading (ריש/ראש, ניסים/נסים, רבי/רבינו/הרבי, כי האי/כהאי, לעיל/למעלה).
-EQUIV = {"ריש": "ראש", "רבינו": "רבי", "רבנו": "רבי", "הרבי": "הרב", "ניסים": "נסים", "קשיא": "קשה", "זו": "זה", "מורינו": "מורנו", "למעלה": "לעיל"}
+_GROUPS = ["וש", "ד", "בכל"]      # attached prefixes in grammatical order: (ו ש)* then one of ב כ ל, and ד
 
 
-def prefix_options(surface: str) -> list[str]:
-    """Attached-prefix readings of a token ('' always included), longest first."""
-    return sorted({p for p, _a in parses(surface)} | {""}, key=len, reverse=True)
+def _words(text: str) -> list[str]:
+    return [medial(w) for w in re.sub(r"[^\w\s]", "", text).split()]
 
 
-def strip_prefix(surface: str, expansion: str) -> list[str]:
-    """Forms of an expansion that keeps the token's attached prefix, to try against prefix-less readings."""
-    forms = [expansion]
-    for p in prefix_options(surface):
-        if p and expansion.startswith(p):
-            forms.append(expansion[len(p):])
-    return forms
+def _ym(word: str) -> str:
+    return word[:-2] + "ימ" if word.endswith("ינ") else word              # ים / ין plural endings are one reading
 
 
-def _forms(word: str) -> set:
-    word = word.replace('"', "").replace("'", "")
-    out = {word}
-    while len(word) > 3 and word[0] in _PREFIX:
-        word = word[1:]
-        out.add(word)
+def _prefix_variants(word: str) -> list[str]:
+    """The ways of taking 1-3 attached prefix letters off a word (grammatical order, at least 2 letters left)."""
+    out, cur, gi = [], word, 0
+    for _ in range(3):
+        if len(cur) < 3:
+            break
+        g = next((k for k, grp in enumerate(_GROUPS) if cur[0] in grp and k >= gi), None)
+        if g is None:
+            break
+        cur = cur[1:]
+        gi = g if g == 0 else g + 1
+        out.append(cur)
     return out
 
 
-def blocked(a: str, b: str) -> bool:
-    return any(x != y and any(frozenset((fx, fy)) in BLOCK for fx in _forms(x) for fy in _forms(y)) for x, y in zip(a.split(), b.split()))
+def _same_words(a: str, b: str) -> bool:
+    """The same words, or the same words once attached prefix letters are taken off the first word of either side. Nothing looser: `בית שין` / `בית שני`,
+    `אמר ליה` / `אמרה ליה`, `רבי נחמיה` / `רב נחמן` stay different readings."""
+    wa, wb = [_ym(w) for w in _words(a)], [_ym(w) for w in _words(b)]
+    if not wa or not wb:
+        return False
+    if wa == wb:
+        return True
+    return any([rest] + x[1:] == y for x, y in ((wa, wb), (wb, wa)) for rest in _prefix_variants(x[0]))
 
 
-def _normalize(text: str) -> str:
-    text = text.replace("כי האי", "כהאי")
-    return " ".join(EQUIV.get(w, w) for w in text.split())
+def _forms(reading: str, surface: str) -> list[str]:
+    """The reading, and it without each attached prefix the token carries (a reading may keep the token's prefix: `ובתוס'` = `ובתוספות`)."""
+    out = [reading]
+    for p in {p for p, _a in parses(surface)}:
+        if p and reading.startswith(p) and len(reading) > len(p) + 1:
+            out.append(reading[len(p):])
+    return out
 
 
 def same_reading(surface: str, a: str, b: str) -> bool:
-    """Do two readings of a token mean the same thing: equal after dropping the token's attached prefix and folding spelling variants (never the pairs in BLOCK)."""
-    forms_a = [x for t in strip_prefix(surface, a) for x in (t, _normalize(t))]
-    forms_b = [y for t in strip_prefix(surface, b) for y in (t, _normalize(t))]
-    return any(same_expansion(x, y) and not blocked(x, y) for x in forms_a for y in forms_b)
+    """Do two readings of a token mean the same thing: the same words, ignoring the token's attached prefix and a prefix letter on the first word (strict, see _same_words)."""
+    if not a or not b:
+        return False
+    return a == b or any(_same_words(x, y) for x in _forms(a, surface) for y in _forms(b, surface))
 
 
 class BookTables:

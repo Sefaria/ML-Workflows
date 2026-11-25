@@ -11,6 +11,7 @@ The release holds, so that the model, its lexicon and the code that makes candid
     <model files>                    config.json, model.safetensors, tokenizer, roshei_tevot_config.json   (runs/<run>/final)
     index/lexicon.json, embeddings.npy   the lexicon and one embedding per reading                          (index/<index>)
     book_tables.json                 per-book tables (--book-tables; optional)                                   (experiments/book_prior/export_book_tables.py in Sefaria/translation-engine)
+    sense_additions.json (--sense-additions) is merged into senses.json: readings added after the dataset join their spelling variants' classes
     senses.json, train_counts.json   sense classes and the frequency prior's counts, from the dataset's train rows   (collect_tables)
     roshei_tevot/                    the inference code: predict.py, index.py, encoding.py, nonabbrev.py, citations.py, vendor/   (copied from steps/)
     README.md                        the model card (--card)
@@ -77,7 +78,25 @@ def copy_code(out: Path) -> None:
             shutil.copyfile(f, code / "vendor" / f.name)
 
 
-def assemble(run: str, index: str, dataset: str, card: Path, out: Path, book_tables: Path = None) -> Path:
+def merge_sense_additions(senses: dict, additions: dict) -> dict:
+    """Add readings to sense classes: `additions` is key -> sense index -> {"label", "expansions"}; an existing index gets the readings (set union, so a re-run changes nothing),
+    a new index makes a new class. This is how readings that came after the dataset (lexicon additions, per-book table readings) join the class of their spelling variants."""
+    for key, classes in additions.items():
+        table = senses.setdefault(key, {})
+        for idx, add in classes.items():
+            entry = table.setdefault(str(idx), {"label": add.get("label", ""), "texts": [], "expansions": []})
+            entry["label"] = entry.get("label") or add.get("label", "")
+            entry["expansions"] = sorted(set(entry["expansions"]) | set(add["expansions"]))
+    return senses
+
+
+def apply_sense_additions(folder: Path, path: Path) -> None:
+    senses_file = folder / "senses.json"
+    senses = json.loads(senses_file.read_text(encoding="utf-8"))
+    senses_file.write_text(json.dumps(merge_sense_additions(senses, json.loads(Path(path).read_text(encoding="utf-8"))), ensure_ascii=False), encoding="utf-8")
+
+
+def assemble(run: str, index: str, dataset: str, card: Path, out: Path, book_tables: Path = None, sense_additions: Path = None) -> Path:
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
@@ -92,6 +111,8 @@ def assemble(run: str, index: str, dataset: str, card: Path, out: Path, book_tab
         raise RuntimeError("could not read train.jsonl from the dataset")
     (out / "senses.json").write_text(json.dumps(senses, ensure_ascii=False), encoding="utf-8")
     (out / "train_counts.json").write_text(json.dumps(counts, ensure_ascii=False), encoding="utf-8")
+    if sense_additions:
+        apply_sense_additions(out, sense_additions)
     copy_code(out)
     if book_tables:
         shutil.copyfile(book_tables, out / "book_tables.json")
@@ -127,6 +148,7 @@ def main() -> None:
     p.add_argument("--upload", metavar="REPO", help="after checking, upload the folder to this Hugging Face model repo")
     p.add_argument("--message", default="", help="commit message for the upload")
     p.add_argument("--book-tables", type=Path, help="book_tables.json to ship in the release (per-book tables, see steps/book_tables.py)")
+    p.add_argument("--sense-additions", type=Path, help="sense_additions.json: readings to add to sense classes (merge_sense_additions), applied to senses.json")
     p.add_argument("--refresh", type=Path, metavar="FOLDER", help="only rewrite the code (and --book-tables) of an existing release folder; needs no gcloud, uploads nothing")
     p.add_argument("--no-verify", action="store_true")
     a = p.parse_args()
@@ -134,11 +156,13 @@ def main() -> None:
         copy_code(a.refresh)
         if a.book_tables:
             shutil.copyfile(a.book_tables, a.refresh / "book_tables.json")
+        if a.sense_additions:
+            apply_sense_additions(a.refresh, a.sense_additions)
         print("refreshed", a.refresh)
         return
     if not (a.run and a.index and a.dataset and a.card and a.out):
         p.error("--run, --index, --dataset, --card and --out are required (unless --refresh)")
-    out = assemble(a.run, a.index, a.dataset, a.card, a.out, a.book_tables)
+    out = assemble(a.run, a.index, a.dataset, a.card, a.out, a.book_tables, a.sense_additions)
     if not a.no_verify:
         verify(out)
     print("release folder:", out)

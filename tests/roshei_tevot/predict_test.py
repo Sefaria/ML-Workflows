@@ -125,8 +125,9 @@ def test_train_counts_switch_the_default_prior_on_and_a_reading_never_seen_in_tr
 from roshei_tevot.steps.book_tables import BookTables, same_reading  # noqa: E402
 
 
-def test_same_reading_folds_spelling_and_never_merges_blocked_pairs():
-    assert same_reading('ר"ש', "אמר רבי", "אמר רבינו") is True
+def test_same_reading_is_strict_about_words_and_lenient_about_prefixes():
+    assert same_reading('בתוס\'', "ובתוספות", "תוספות") is True           # the token's own prefix and a prefix letter are not a different reading
+    assert same_reading('ב"ש', "בית שין", "בית שני") is False             # one letter apart is a different reading
     assert same_reading('ר"ש', "אמר רבי", "אמר רב") is False
 
 
@@ -167,3 +168,25 @@ def test_book_tables_load_from_a_file(tmp_path):
     tables = BookTables.load(tmp_path / "book_tables.json", tmp_path / "missing.json")
     assert tables.knows("Some Book")
     assert tables.extra("Some Book", 'ר"ש', ["רבי שמעון", "רבי יוסי"]) == [4.0, 0.0]
+
+
+def test_sense_additions_join_existing_classes_and_make_new_ones_and_are_idempotent():
+    from roshei_tevot.publish_hf import merge_sense_additions
+
+    senses = {'ב"י': {"0": {"label": "x", "texts": ["בית יוסף"], "expansions": ["בית יוסף"]}}}
+    additions = {'ב"י': {"0": {"label": "", "expansions": ["בית יוסף", "בית יוסף הקדוש"]}, "1": {"label": "", "expansions": ["בית ישראל", "בית  ישראל"]}},
+                 'ד"ס': {"0": {"label": "", "expansions": ["דף ס", "דף ס'"]}}}
+    once = merge_sense_additions(senses, additions)
+    assert once['ב"י']["0"]["expansions"] == ["בית יוסף", "בית יוסף הקדוש"] and once['ב"י']["0"]["label"] == "x"
+    assert once['ב"י']["1"]["expansions"] == ["בית  ישראל", "בית ישראל"] and once['ד"ס']["0"]["expansions"] == ["דף ס", "דף ס'"]
+    import copy
+
+    assert merge_sense_additions(copy.deepcopy(once), additions) == once
+
+
+def test_merged_spelling_variants_are_one_answer(tokenizer):
+    senses = {'ר"ש': {"0": {"label": "", "texts": [], "expansions": ["רבי יהודה", "רבי יהודא"]}}}
+    rt = make(tokenizer, senses=senses)
+    out = rt.score([{"surface": 'ר"ש', "before": "אמר", "after": "אבגד"}])[0]
+    top = out["senses"][0] if out["senses"][0]["sense"] is not None else next(g for g in out["senses"] if g["sense"] is not None)
+    assert {r["text"] for r in top["readings"]} == {"רבי יהודה", "רבי יהודא"}
