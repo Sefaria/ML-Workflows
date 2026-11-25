@@ -41,6 +41,8 @@ CONTEXT_WORDS = 200
 MAX_LENGTH = 512
 DEFAULT_PRIOR_WEIGHT = 0.5      # with train counts. On the evaluation (v5b) top-1 is 94.3 / 95.2 / 95.7 / 95.8 / 95.7 at weight 0 / 0.25 / 0.5 / 1 / 2 (val), but from 1.0 up the minority readings
                                 # and rare keys lose: val rare-key accuracy 79 / 79 / 79 / 70 / 55, so 0.5 is the knee. The model alone (0) is the right choice with no counts.
+QUERY_BATCH = 16                # contexts encoded per forward pass
+QUERY_CACHE_MAX = 50000         # cached query vectors (768 floats each) before the cache is emptied
 CONFIG_FILE = "roshei_tevot_config.json"
 COUNTS_FILE = "train_counts.json"
 
@@ -57,6 +59,7 @@ class RosheiTevot:
         self.device = device
         self._embeddings: dict[str, torch.Tensor] = {}           # readings the index lacks (citation readings), embedded on demand
         self._sense_of: dict[str, dict[str, int]] = {}
+        self._query_cache: dict[tuple, torch.Tensor] = {}        # (before, surface, after) -> query vector
 
     @classmethod
     def from_pretrained(cls, path: str, device: str = "cpu", prior_weight: Optional[float] = None, threads: Optional[int] = None) -> "RosheiTevot":
@@ -140,8 +143,22 @@ class RosheiTevot:
 
     # ---- encoding ---------------------------------------------------------------------------------------------------------------
 
-    @torch.inference_mode()
     def _encode_queries(self, rows: list[dict]) -> torch.Tensor:
+        """Query vectors of the rows. A row seen before (the same text scored again for another book or prior weight, as an evaluation does) is not encoded again;
+        the rest are encoded QUERY_BATCH at a time."""
+        keys = [(r["before"], r["surface"], r["after"]) for r in rows]
+        missing = list(dict.fromkeys(i for i, k in enumerate(keys) if k not in self._query_cache))
+        for start in range(0, len(missing), QUERY_BATCH):
+            chunk = missing[start:start + QUERY_BATCH]
+            for i, vector in zip(chunk, self._encode_batch([rows[i] for i in chunk])):
+                self._query_cache[keys[i]] = vector
+        out = torch.stack([self._query_cache[k] for k in keys]) if keys else torch.zeros(0, 1)
+        if len(self._query_cache) > QUERY_CACHE_MAX:
+            self._query_cache.clear()
+        return out
+
+    @torch.inference_mode()
+    def _encode_batch(self, rows: list[dict]) -> torch.Tensor:
         encodings = [encode_query(self.tokenizer, r["before"], r["surface"], r["after"], "", "", max_length=MAX_LENGTH, context_words=CONTEXT_WORDS) for r in rows]
         batch = {k: v.to(self.device) for k, v in collate_queries(self.tokenizer, encodings).items()}
         hidden = self.model(input_ids=batch["input_ids"], attention_mask=batch["attention_mask"], token_type_ids=batch["token_type_ids"]).last_hidden_state

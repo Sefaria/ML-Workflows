@@ -204,3 +204,15 @@ def test_the_tokenizer_is_read_from_tokenizer_json_so_its_pre_tokenizer_is_kept(
     tok = load_tokenizer(str(tmp_path))
     assert tok.tokenize('אמר ר"ש') == ["אמר", 'ר"ש']                  # a generic BertTokenizer built from the vocabulary would split the abbreviation
     assert "<abbr>" in tok.get_vocab() and "</abbr>" in tok.get_vocab()
+
+
+def test_a_context_scored_again_is_not_encoded_again(tokenizer):
+    rt = make(tokenizer)
+    calls = []
+    original = rt._encode_batch
+    rt._encode_batch = lambda rows: (calls.append(len(rows)), original(rows))[1]
+    row = {"surface": 'ר"ש', "before": "אמר", "after": "אבגד"}
+    first = rt.score([row, {**row, "before": "אמרו"}])
+    again = rt.score([row, {**row, "book": "Some Book"}])
+    assert calls == [2]                                              # both contexts encoded once, the repeats came from the cache
+    assert first[0]["senses"][0]["text"] == again[0]["senses"][0]["text"]
