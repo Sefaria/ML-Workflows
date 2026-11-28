@@ -153,3 +153,40 @@ def lemmatize_corpus_flow(
                 dest_blob=citing_dest_blob,
                 workflow_name="lemmatize-corpus",
             )
+
+
+@slack_notified_flow(workflow_name="lemmatize-missing-sections", log_prints=True)
+def lemmatize_missing_sections_flow(
+    model_bucket: str = "sefaria-ml-models",
+    model_prefix: str = "allusion-detection/models/shoshan/model",
+    bank_prefix: str = "allusion-detection/models/shoshan/bank",
+    data_bucket: str = "sefaria-ml-models",
+    tokens_blob: str = "allusion-detection/data/missing_citing_sections_tokens.pkl",
+    dest_bucket: str = "sefaria-ml-models",
+    dest_blob: str = "allusion-detection/output/missing_citing_lemmas.pkl",
+) -> None:
+    """Lemmatize the ~724 schema-leaf sections (Introductions, missing Parts, etc.)
+    that the original citing-corpus build silently dropped by calling
+    Ref(book_title).text() on bare book titles instead of walking
+    index.nodes.get_leaf_nodes() -- which resolves complex/schema texts to only
+    their 'default' node. Each section is its own lemmatization unit, keyed
+    "book_title|||leaf_ref" (not re-chunked by word count), so the output stays
+    traceable to a real citable ref, unlike citing_lemmas_chunks.pkl's
+    "title#word_index" keys.
+    """
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        model_dir, bank_dir = download_shoshan(model_bucket, model_prefix, bank_prefix, tmp_dir)
+        model, device = load_shoshan_model(model_dir, bank_dir)
+
+        corpus = download_pickle(data_bucket, tokens_blob)
+        units = [(key, words) for key, words in corpus.items() if words]
+        lemmatize_and_upload(
+            model,
+            device,
+            units,
+            label="missing-sections",
+            bucket=dest_bucket,
+            checkpoint_blob="allusion-detection/output/.checkpoints/missing_citing_lemmas.checkpoint.pkl",
+            dest_blob=dest_blob,
+            workflow_name="lemmatize-missing-sections",
+        )
