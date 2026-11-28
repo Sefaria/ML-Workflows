@@ -169,9 +169,15 @@ def lemmatize_missing_sections_flow(
     that the original citing-corpus build silently dropped by calling
     Ref(book_title).text() on bare book titles instead of walking
     index.nodes.get_leaf_nodes() -- which resolves complex/schema texts to only
-    their 'default' node. Each section is its own lemmatization unit, keyed
-    "book_title|||leaf_ref" (not re-chunked by word count), so the output stays
-    traceable to a real citable ref, unlike citing_lemmas_chunks.pkl's
+    their 'default' node.
+
+    Each leaf section is chunked into 15-word windows (chunk_citing_corpus, same as
+    the main corpus) before lemmatization -- NOT fed whole, since joining an entire
+    section (up to ~30k words) into one "sentence" context blows past the
+    underlying BERT's max sequence length and the model degenerates into constant
+    garbage output once it runs off the end of its context window. The output is
+    still keyed back to "book_title|||leaf_ref" (one entry per leaf, concatenating
+    its chunks in order) for real ref traceability, unlike citing_lemmas_chunks.pkl's
     "title#word_index" keys.
     """
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -179,7 +185,8 @@ def lemmatize_missing_sections_flow(
         model, device = load_shoshan_model(model_dir, bank_dir)
 
         corpus = download_pickle(data_bucket, tokens_blob)
-        units = [(key, words) for key, words in corpus.items() if words]
+        corpus = {key: words for key, words in corpus.items() if words}
+        units = chunk_citing_corpus(corpus, chunk=15)
         lemmatize_and_upload(
             model,
             device,
