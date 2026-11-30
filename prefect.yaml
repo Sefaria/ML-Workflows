@@ -1085,3 +1085,42 @@ deployments:
         memory_limit: 24Gi
         pod_watch_timeout_seconds: 3600
     schedules: []
+
+  # model_ids is required. Put a model already on the leaderboard first as a control, e.g.
+  # ["codefuse-ai/F2LLM-v2-14B", "ai-arie/ein-mishpat-ai-0.6b", ...]. Results go to GCS only; publishing to the leaderboard is manual.
+  - name: rabbinic-embedding-bench
+    tags: ["embedding", "embedding-evaluation-pipeline"]
+    description: "Run the Rabbinic Embedding Benchmark (the Space's own evaluation code, pinned) on an A100 for models too large for the Space's CPU"
+    entrypoint: embeddings/flows/rabbinic_embedding_bench.py:rabbinic_embedding_bench_flow
+    parameters:
+      report_bucket: sefaria-ml-models
+      report_prefix: rabbinic-embedding-bench
+      space_revision: 3d4df5fd4dee9d4eb7c2215f5705fa862e5f00b1
+      dataset_revision: b3509822fafaa224f13bab49eca1ea321f040f6a
+      batch_size: 32
+      max_pairs: null
+      hf_home: /tmp/huggingface
+      sentence_transformers_version: "5.7.0"  # ein-mishpat-ai models use the 5.7 module layout; installed in this pod only
+    work_pool:
+      name: sefaria-k8s
+      job_variables:
+        image: us-east1-docker.pkg.dev/YOUR_GKE_PROJECT/containers/mlworkflows-gpu-train:latest
+        image_pull_policy: Always
+        namespace: ml-infra
+        service_account_name: ml-workflows-runner
+        volumes: []
+        volume_mounts: []
+        tolerations:
+          - key: nvidia.com/gpu
+            operator: Exists
+            effect: NoSchedule
+        node_selector:
+          cloud.google.com/gke-accelerator: nvidia-tesla-a100
+          cloud.google.com/gke-provisioning: spot
+        gpu_limit: "1"
+        cpu_request: "4"
+        # A 14B model's bf16 weights (28 GB) pass through host memory while loading.
+        memory_request: 48Gi
+        memory_limit: 64Gi
+        pod_watch_timeout_seconds: 3600
+    schedules: []
