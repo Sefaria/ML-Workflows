@@ -123,7 +123,16 @@ gcloud container node-pools create a100-spot \
   --machine-type a2-highgpu-1g --spot \
   --accelerator type=nvidia-tesla-a100,count=1,gpu-driver-version=latest \
   --enable-autoscaling --min-nodes 0 --max-nodes 1 \
-  --disk-size 200 --disk-type pd-ssd
+  --disk-size 200 --disk-type pd-ssd \
+  --node-taints nvidia.com/gpu=present:NoSchedule,sefaria-pool=a100:NoSchedule
+```
+
+**The pool is tainted `sefaria-pool=a100:NoSchedule`, so nothing lands on an A100 unless it asks to.** Every GPU pod tolerates GKE's own `nvidia.com/gpu` taint, so without the second taint any GPU workload (for example a cauldron's NER server) can be scheduled onto the A100 and hold it indefinitely, blocking these flows. Every deployment in `prefect.yaml` that selects an A100 carries the matching toleration; a new A100 deployment needs it too. To add the taint to an existing pool (`--node-taints` replaces the whole list, so keep the GPU taint):
+
+```bash
+gcloud container node-pools update a100-spot \
+  --project development-205018 --cluster cluster-1 --zone us-east1-b \
+  --node-taints nvidia.com/gpu=present:NoSchedule,sefaria-pool=a100:NoSchedule
 ```
 
 Quota in `development-205018` / `us-east1`: `PREEMPTIBLE_NVIDIA_A100_GPUS` is 1 (one spot A100 at a time, so no parallel sweep runs) and `NVIDIA_A100_GPUS` (on-demand) is 0. The supervisor's on-demand fallback is therefore off (`allow_on_demand: false`). To enable it, request on-demand A100 quota, create an `a100-ondemand` pool the same way without `--spot`, and set `allow_on_demand: true`.

@@ -646,6 +646,10 @@ deployments:
           - key: nvidia.com/gpu
             operator: Exists
             effect: NoSchedule
+          - key: sefaria-pool  # the a100-spot pool is tainted so only workloads that ask for an A100 land there
+            operator: Equal
+            value: a100
+            effect: NoSchedule
         node_selector:
           cloud.google.com/gke-accelerator: nvidia-tesla-a100
           cloud.google.com/gke-provisioning: spot
@@ -710,6 +714,10 @@ deployments:
         tolerations:
           - key: nvidia.com/gpu
             operator: Exists
+            effect: NoSchedule
+          - key: sefaria-pool  # the a100-spot pool is tainted so only workloads that ask for an A100 land there
+            operator: Equal
+            value: a100
             effect: NoSchedule
         node_selector:
           cloud.google.com/gke-accelerator: nvidia-tesla-a100
@@ -781,6 +789,10 @@ deployments:
           - key: nvidia.com/gpu
             operator: Exists
             effect: NoSchedule
+          - key: sefaria-pool  # the a100-spot pool is tainted so only workloads that ask for an A100 land there
+            operator: Equal
+            value: a100
+            effect: NoSchedule
         node_selector:
           cloud.google.com/gke-accelerator: nvidia-tesla-a100
           cloud.google.com/gke-provisioning: spot
@@ -841,6 +853,10 @@ deployments:
           - key: nvidia.com/gpu
             operator: Exists
             effect: NoSchedule
+          - key: sefaria-pool  # the a100-spot pool is tainted so only workloads that ask for an A100 land there
+            operator: Equal
+            value: a100
+            effect: NoSchedule
         node_selector:
           cloud.google.com/gke-accelerator: nvidia-tesla-a100
           cloud.google.com/gke-provisioning: spot
@@ -872,6 +888,10 @@ deployments:
         tolerations:
           - key: nvidia.com/gpu
             operator: Exists
+            effect: NoSchedule
+          - key: sefaria-pool  # the a100-spot pool is tainted so only workloads that ask for an A100 land there
+            operator: Equal
+            value: a100
             effect: NoSchedule
         node_selector:
           cloud.google.com/gke-accelerator: nvidia-tesla-a100
@@ -912,6 +932,10 @@ deployments:
         tolerations:
           - key: nvidia.com/gpu
             operator: Exists
+            effect: NoSchedule
+          - key: sefaria-pool  # the a100-spot pool is tainted so only workloads that ask for an A100 land there
+            operator: Equal
+            value: a100
             effect: NoSchedule
         node_selector:
           cloud.google.com/gke-accelerator: nvidia-tesla-a100
@@ -967,6 +991,10 @@ deployments:
           - key: nvidia.com/gpu
             operator: Exists
             effect: NoSchedule
+          - key: sefaria-pool  # the a100-spot pool is tainted so only workloads that ask for an A100 land there
+            operator: Equal
+            value: a100
+            effect: NoSchedule
         node_selector:
           cloud.google.com/gke-accelerator: nvidia-tesla-a100
           cloud.google.com/gke-provisioning: spot
@@ -1005,6 +1033,10 @@ deployments:
           - key: nvidia.com/gpu
             operator: Exists
             effect: NoSchedule
+          - key: sefaria-pool  # the a100-spot pool is tainted so only workloads that ask for an A100 land there
+            operator: Equal
+            value: a100
+            effect: NoSchedule
         node_selector:
           cloud.google.com/gke-accelerator: nvidia-tesla-a100
           cloud.google.com/gke-provisioning: spot
@@ -1038,6 +1070,10 @@ deployments:
         tolerations:
           - key: nvidia.com/gpu
             operator: Exists
+            effect: NoSchedule
+          - key: sefaria-pool  # the a100-spot pool is tainted so only workloads that ask for an A100 land there
+            operator: Equal
+            value: a100
             effect: NoSchedule
         node_selector:
           cloud.google.com/gke-accelerator: nvidia-tesla-a100
@@ -1076,6 +1112,10 @@ deployments:
           - key: nvidia.com/gpu
             operator: Exists
             effect: NoSchedule
+          - key: sefaria-pool  # the a100-spot pool is tainted so only workloads that ask for an A100 land there
+            operator: Equal
+            value: a100
+            effect: NoSchedule
         node_selector:
           cloud.google.com/gke-accelerator: nvidia-tesla-a100
           cloud.google.com/gke-provisioning: spot
@@ -1113,6 +1153,10 @@ deployments:
         tolerations:
           - key: nvidia.com/gpu
             operator: Exists
+            effect: NoSchedule
+          - key: sefaria-pool  # the a100-spot pool is tainted so only workloads that ask for an A100 land there
+            operator: Equal
+            value: a100
             effect: NoSchedule
         node_selector:
           cloud.google.com/gke-accelerator: nvidia-tesla-a100
