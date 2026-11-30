@@ -104,6 +104,19 @@ def evaluate_one(model_id: str, space_code: dict, pairs: list[dict], batch_size:
         raise ValueError(f"{model_id} is curated in the Space (custom prefixes); evaluate it by id there, not from a local path")
     print(f"{model_id}@{info['sha']} ({info['size_bytes'] / 1e9:.1f} GB)")
 
+    # Keep each pair's rank (0 = correct translation ranked first) for subset analysis, by wrapping the Space's metric function.
+    captured = {}
+    original_metrics = space_eval.compute_retrieval_metrics
+
+    def capture_ranks(similarity_matrix, *args, **kwargs):
+        import numpy as np
+
+        true_scores = np.diag(similarity_matrix)
+        captured["ranks"] = (similarity_matrix > true_scores[:, None]).sum(axis=1).tolist()
+        return original_metrics(similarity_matrix, *args, **kwargs)
+
+    space_eval.compute_retrieval_metrics = capture_ranks
+
     started = time.time()
     model = space_models.EmbeddingModel(local, device=device)
     loaded = time.time()
@@ -135,7 +148,9 @@ def evaluate_one(model_id: str, space_code: dict, pairs: list[dict], batch_size:
         torch.cuda.empty_cache()
         torch.cuda.reset_peak_memory_stats()
     shutil.rmtree(local, ignore_errors=True)
-    return {"entry": entry, "run": run}
+    # The Space ranks with argsort, so ties can break differently from this strict count; ties between float embeddings are rare.
+    pair_ranks = {pair["ref"]: rank for pair, rank in zip(pairs, captured.get("ranks", []))}
+    return {"entry": entry, "run": run, "pair_ranks": pair_ranks}
 
 
 @slack_notified_flow(workflow_name=WORKFLOW_NAME, log_prints=True)
