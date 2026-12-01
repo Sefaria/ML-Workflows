@@ -157,6 +157,8 @@ WORKFLOW_START_DETAIL_KEYS = {
     "evaluate-mlm": ("corpus_prefix", "model_prefix", "report_blob", "base_model_repo_id", "eval_max_sequences"),
     "extend-tokenizer": ("source_blob", "dest_prefix", "model_repo_id", "num_new_tokens"),
     "evaluate-ner-probe": ("report_blob", "dataset_repo", "folds", "epochs", "learning_rate"),
+    "train-allusion-classifier": ("run_name", "dataset_repo", "epochs", "batch_size", "learning_rate"),
+    "evaluate-allusion-classifier": ("model_prefix", "report_blob", "dataset_repo"),
 }
 TWEMOJI_BASE_URL = "https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72"
 EVALUATION_SLACK_ICON_URL = (
@@ -189,6 +191,8 @@ WORKFLOW_SLACK_ICON_URLS = {
     "evaluate-mlm": EVALUATION_SLACK_ICON_URL,
     "extend-tokenizer": f"{TWEMOJI_BASE_URL}/1f524.png",
     "evaluate-ner-probe": EVALUATION_SLACK_ICON_URL,
+    "train-allusion-classifier": f"{TWEMOJI_BASE_URL}/1f4dc.png",
+    "evaluate-allusion-classifier": EVALUATION_SLACK_ICON_URL,
 }
 
 

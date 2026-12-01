@@ -1085,3 +1085,83 @@ deployments:
         memory_limit: 24Gi
         pod_watch_timeout_seconds: 3600
     schedules: []
+
+  # run_name is required and is supplied by pretrain-supervisor (deployment_name: train-allusion-classifier-flow/train-allusion-classifier) so restarts reuse the same checkpoints.
+  - name: train-allusion-classifier
+    tags: ["allusion-detection"]
+    description: "Fine-tune BEREL 3.0 as a 6-way allusion-verdict classifier on Claude-labeled candidates from translation-engine; class-weighted loss, per-epoch macro-F1 to Slack, spot A100 with GCS checkpoints"
+    entrypoint: allusion_detection/flows/train_classifier.py:train_allusion_classifier_flow
+    parameters:
+      model_bucket: sefaria-ml-models
+      model_prefix: allusion-detection/classifier/runs
+      model_repo_id: dicta-il/BEREL_3.0
+      revision: null
+      dataset_repo: gs://sefaria-ml-models/allusion-detection/data/classifier  # train/val/test.jsonl + label_map.json + dataset_card.md
+      cache_root: /cache/huggingface
+      max_length: 512  # BEREL's position limit; citing/source text is pre-trimmed to ~200 words/side upstream
+      epochs: 8
+      batch_size: 16
+      learning_rate: 0.00002
+      weight_decay: 0.01
+      warmup_ratio: 0.1
+      checkpoint_minutes: 10
+      seed: 0
+      dataloader_num_workers: 4
+      max_train_rows: null  # Set for a smoke run, for example 200.
+    work_pool:
+      name: sefaria-k8s
+      job_variables:
+        image: us-east1-docker.pkg.dev/YOUR_GKE_PROJECT/containers/mlworkflows-gpu-train:latest
+        image_pull_policy: Always
+        namespace: ml-infra
+        service_account_name: ml-workflows-runner
+        volumes: []
+        volume_mounts: []
+        tolerations:
+          - key: nvidia.com/gpu
+            operator: Exists
+            effect: NoSchedule
+        node_selector:
+          cloud.google.com/gke-accelerator: nvidia-tesla-a100
+          cloud.google.com/gke-provisioning: spot
+        gpu_limit: "1"
+        cpu_request: "8"
+        memory_request: 32Gi
+        memory_limit: 48Gi
+        pod_watch_timeout_seconds: 3600
+    schedules: []
+
+  - name: evaluate-allusion-classifier
+    tags: ["allusion-detection"]
+    description: "Macro-F1, per-class precision/recall/F1, confusion matrix and a misclassified-example sample for a trained allusion classifier, on the held-out test split"
+    entrypoint: allusion_detection/flows/evaluate_classifier.py:evaluate_allusion_classifier_flow
+    parameters:
+      model_bucket: sefaria-ml-models
+      model_prefix: allusion-detection/classifier/runs/CHANGE_ME/final
+      report_bucket: sefaria-ml-models
+      report_blob: allusion-detection/classifier/eval/report.json
+      dataset_repo: gs://sefaria-ml-models/allusion-detection/data/classifier
+      max_length: 512
+      max_rows: null
+    work_pool:
+      name: sefaria-k8s
+      job_variables:
+        image: us-east1-docker.pkg.dev/YOUR_GKE_PROJECT/containers/mlworkflows-gpu-train:latest
+        image_pull_policy: Always
+        namespace: ml-infra
+        service_account_name: ml-workflows-runner
+        volumes: []
+        volume_mounts: []
+        tolerations:
+          - key: nvidia.com/gpu
+            operator: Exists
+            effect: NoSchedule
+        node_selector:
+          cloud.google.com/gke-accelerator: nvidia-tesla-a100
+          cloud.google.com/gke-provisioning: spot
+        gpu_limit: "1"
+        cpu_request: "4"
+        memory_request: 16Gi
+        memory_limit: 24Gi
+        pod_watch_timeout_seconds: 3600
+    schedules: []

@@ -80,6 +80,41 @@ error-detection/data/version-sample/segments.jsonl    # segment sample for score
 error-detection/version-scores/<run_name>/           # versions.csv, books.csv, examples.json, meta.json
 ```
 
+### Allusion classification (`allusion-detection` tag)
+
+Fine-tunes BEREL 3.0 (`dicta-il/BEREL_3.0`) as a 6-way classifier that judges a candidate literary-allusion match
+between a classical Hebrew commentary passage (the "citing" text) and a Tanakh verse (the "source" text): `genuine`,
+`plausible`, `ambiguous-parallel-passage`, `false-regnal-formula`, `false-lexical-prooftext`, `false-other`. The
+labels come from Claude Sonnet verdicts over the gap-tolerant lemma-overlap scanner's candidates, built by the
+`text_matching` experiment in `Sefaria/translation-engine` (see `verify_full_unfiltered.py`); the final
+train/val/test split and its `dataset_card.md` are built by the `allusion_classifier` experiment in the same repo.
+The pods have no Hugging Face token, so the flows read the dataset at
+`gs://sefaria-ml-models/allusion-detection/data/classifier/` (`train.jsonl`, `val.jsonl`, `test.jsonl`,
+`label_map.json`, `dataset_card.md` — re-upload after the dataset changes). This is unrelated to the Shoshan
+lemmatizer flows above (`lemmatize-corpus` etc.), which stage data under the same `allusion-detection/` bucket
+prefix for a different, earlier step of the same project.
+
+| Flow | Runs on | What it does |
+|---|---|---|
+| `train-allusion-classifier` | A100 | Hugging Face `Trainer` with GCS checkpoints every 10 minutes and resume on start; run it through `pretrain-supervisor` with `deployment_name: train-allusion-classifier-flow/train-allusion-classifier`. Class-weighted cross-entropy (sqrt-inverse-frequency, computed from the train split's own label counts — see the dataset card, ~96% of examples are `false-other`); evaluates every epoch and reports macro-F1 plus per-class F1 to Slack; keeps the weights with the best validation macro-F1, never raw accuracy |
+| `evaluate-allusion-classifier` | A100 | Macro-F1, per-class precision/recall/F1, a confusion matrix, and up to 200 misclassified test-split examples (with Sefaria ref provenance) for a hand audit |
+
+**Input.** Cross-encoder pair: `[CLS] {citing paragraph, matched span wrapped in <mention>...</mention>} [SEP] {source verse, matched span wrapped the same way} [SEP]`, each side trimmed to ~200 words within BEREL's 512-token position limit. `<mention>`/`</mention>` are added as new special tokens (BEREL has no unused vocab slots, same as `roshei_tevot`'s `<abbr>`/`</abbr>`); their embeddings start at the mean of the quote/apostrophe embeddings, not at random.
+
+**Why class-weighted loss, not a weighted sampler.** The rarest class has 4-11 training examples against ~5,200 `false-other`; the dataset card recommends (and the training code uses) sqrt-inverse-frequency loss weights rather than plain inverse, which would push weight ratios past 1000x and destabilize training for a payoff plain accuracy can't even see.
+
+**Optimizer.** Plain AdamW (HF `Trainer`'s default), not IVON (a variational/Bayesian optimizer considered for the per-prediction-uncertainty triage use case): IVON needs real training-loop surgery (per-step weight sampling) and has no demonstrated `Trainer`/GCS-checkpoint-resume compatibility, so it's deferred to a later comparison run against this AdamW baseline rather than used here.
+
+GCS layout (bucket `sefaria-ml-models`):
+
+```
+allusion-detection/data/classifier/                        # train/val/test.jsonl, label_map.json, dataset_card.md
+allusion-detection/classifier/runs/<run_name>/checkpoints/  # last two checkpoints and latest.json
+allusion-detection/classifier/runs/<run_name>/final/        # final model and allusion_classifier_config.json, _SUCCESS last
+allusion-detection/classifier/runs/<run_name>/training_report.json
+allusion-detection/classifier/eval/report.json
+```
+
 ## Repository structure
 
 ```
