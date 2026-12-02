@@ -1,4 +1,5 @@
-"""BEREL 3.0 as a 6-way sequence-pair classifier for allusion verdicts. `<mention>`/`</mention>` mark the matched
+"""BEREL 3.0 as a sequence-pair classifier for allusion verdicts (num_labels set by the caller from the dataset's own
+label_map.json). `<mention>`/`</mention>` mark the matched
 span on each side; they're added as new special tokens (BEREL has no spare vocab slots -- same precedent as
 `roshei_tevot`'s `<abbr>`/`</abbr>`), and their new embeddings start at the mean of the quote/apostrophe embeddings
 (the closest existing bracket-like punctuation), not at random, following that same precedent."""

@@ -16,7 +16,6 @@ from torch.utils.data import Dataset
 GCS_DATASET = "gs://sefaria-ml-models/allusion-detection/data/classifier"
 LOCAL_DATA_DIR = os.environ.get("ALLUSION_CLASSIFIER_DATA_DIR", "/tmp/allusion-classifier-data")
 FILES = {"train": "train.jsonl", "val": "val.jsonl", "test": "test.jsonl"}
-NUM_LABELS = 6
 
 
 def dataset_file(repo: str, filename: str) -> str:
@@ -54,7 +53,7 @@ def label_map(repo: str = GCS_DATASET) -> dict[str, int]:
         return json.load(handle)
 
 
-def class_weights(rows: list[dict], num_labels: int = NUM_LABELS) -> torch.Tensor:
+def class_weights(rows: list[dict], num_labels: int) -> torch.Tensor:
     """sqrt-inverse-frequency class weights from `rows`' labels, normalized to mean 1. See dataset_card.md for why
     sqrt rather than plain inverse: the train split spans a 4-to-5166 count range, and plain inverse-frequency
     weighting would push weight ratios to ~1300x (unstable gradients on the rarest class); sqrt-inverse softens

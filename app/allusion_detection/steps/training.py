@@ -1,4 +1,5 @@
-"""Fine-tune BEREL 3.0 as a 6-way allusion-verdict classifier on the GCS-mirrored dataset built by
+"""Fine-tune BEREL 3.0 as an allusion-verdict classifier (num_labels taken from the dataset's own label_map.json,
+so this works unchanged for the original 6-way scheme or a collapsed binary one) on the GCS-mirrored dataset built by
 experiments/allusion_classifier/ in Sefaria/translation-engine (see dataset_card.md there and at the GCS dataset
 root). Uses AdamW (HF Trainer's default) -- a research pass in that same experiment looked at the IVON variational
 optimizer and deferred it to a later follow-up comparison run rather than this one, since it needs real
@@ -15,7 +16,7 @@ from transformers import DataCollatorWithPadding, TrainingArguments
 from encoder_pretraining.steps.training.callbacks import SlackEvalCallback, ThroughputCallback
 from encoder_pretraining.steps.training.checkpoints import GcsCheckpointCallback, restore_latest_checkpoint
 
-from .data import NUM_LABELS, PairDataset, class_weights, label_map, load_rows
+from .data import PairDataset, class_weights, label_map, load_rows
 from .evaluation import compute_metrics_fn
 from .model import WeightedClassificationTrainer, build_model, save_model
 
@@ -43,14 +44,15 @@ def run_training(
     max_train_rows: Optional[int] = None,
 ) -> dict:
     id2label = {v: k for k, v in label_map(dataset_repo).items()}
-    model, tokenizer = build_model(base_model_path, NUM_LABELS, id2label)
+    num_labels = len(id2label)
+    model, tokenizer = build_model(base_model_path, num_labels, id2label)
 
     started = time.monotonic()
     train_rows = load_rows("train", dataset_repo, max_train_rows)
     val_rows = load_rows("val", dataset_repo)
     train_dataset = PairDataset(train_rows, tokenizer, max_length)
     eval_dataset = PairDataset(val_rows, tokenizer, max_length)
-    weights = class_weights(train_rows, NUM_LABELS)
+    weights = class_weights(train_rows, num_labels)
     print(f"Loaded {len(train_rows)} train / {len(val_rows)} val rows in {time.monotonic() - started:.0f}s; "
           f"class weights (sqrt-inverse-frequency, by label id)={[round(w, 2) for w in weights.tolist()]}")
 
