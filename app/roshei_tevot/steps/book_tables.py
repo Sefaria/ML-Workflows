@@ -39,8 +39,8 @@ def _ym(word: str) -> str:
     return word[:-2] + "ימ" if word.endswith("ינ") else word              # ים / ין plural endings are one reading
 
 
-def _prefix_variants(word: str) -> list[str]:
-    """The ways of taking 1-3 attached prefix letters off a word (grammatical order, at least 2 letters left)."""
+def _prefix_variants(word: str, allowed: set[str]) -> list[str]:
+    """The ways of taking 1-3 attached prefix letters off a word (grammatical order, at least 2 letters left), when the letters taken off are in `allowed`."""
     out, cur, gi = [], word, 0
     for _ in range(3):
         if len(cur) < 3:
@@ -50,19 +50,27 @@ def _prefix_variants(word: str) -> list[str]:
             break
         cur = cur[1:]
         gi = g if g == 0 else g + 1
-        out.append(cur)
+        if word[:len(word) - len(cur)] in allowed:
+            out.append(cur)
     return out
 
 
-def _same_words(a: str, b: str) -> bool:
-    """The same words, or the same words once attached prefix letters are taken off the first word of either side. Nothing looser: `בית שין` / `בית שני`,
+def _allowed_prefixes(surface: str) -> set[str]:
+    """The prefix letters a reading's first word may lose: the token's own attached prefix or the end of it (`בגמרא` of `ובגמ'`), with or without a conjunction ו
+    before it (`ובתוספות` of `בתוס'`). Nothing else, or a word is eaten down to a different one: `שבעים` of `ע'` is not `ש` + `ב` + `עין`."""
+    own = {p[k:] for p, _a in parses(surface) for k in range(len(p) + 1)}
+    return {p for p in own | {"ו" + p for p in own} if p}
+
+
+def _same_words(a: str, b: str, allowed: set[str]) -> bool:
+    """The same words, or the same words once attached prefix letters (`allowed`) are taken off the first word of either side. Nothing looser: `בית שין` / `בית שני`,
     `אמר ליה` / `אמרה ליה`, `רבי נחמיה` / `רב נחמן` stay different readings."""
     wa, wb = [_ym(w) for w in _words(a)], [_ym(w) for w in _words(b)]
     if not wa or not wb:
         return False
     if wa == wb:
         return True
-    return any([rest] + x[1:] == y for x, y in ((wa, wb), (wb, wa)) for rest in _prefix_variants(x[0]))
+    return any([rest] + x[1:] == y for x, y in ((wa, wb), (wb, wa)) for rest in _prefix_variants(x[0], allowed))
 
 
 def _forms(reading: str, surface: str) -> list[str]:
@@ -75,10 +83,12 @@ def _forms(reading: str, surface: str) -> list[str]:
 
 
 def same_reading(surface: str, a: str, b: str) -> bool:
-    """Do two readings of a token mean the same thing: the same words, ignoring the token's attached prefix and a prefix letter on the first word (strict, see _same_words)."""
+    """Do two readings of a token mean the same thing: the same words, ignoring the token's attached prefix and, on the first word, that prefix with or without
+    a conjunction ו (strict, see _same_words and _allowed_prefixes)."""
     if not a or not b:
         return False
-    return a == b or any(_same_words(x, y) for x in _forms(a, surface) for y in _forms(b, surface))
+    allowed = _allowed_prefixes(surface)
+    return a == b or any(_same_words(x, y, allowed) for x in _forms(a, surface) for y in _forms(b, surface))
 
 
 class BookTables:
