@@ -242,6 +242,24 @@ def test_bare_keys_come_before_a_prefixed_key_with_classes_of_its_own(tokenizer)
     assert [(g["key"], g["sense"], round(g["probability"], 6)) for g in groups] == [('כ"כ', 0, 0.9), ('כ"כ', 1, 0.1)]
 
 
+def test_a_class_under_a_longer_key_joins_the_same_reading_under_a_shorter_one(tokenizer):
+    senses = {'רא"ש': {"0": {"label": "", "texts": [], "expansions": ["רבינו אשר"]}},
+              'הרא"ש': {"0": {"label": "the Rosh", "texts": [], "expansions": ["רבי אשר בן יחיאל", "רבינו אשר"]}}}
+    rt = make(tokenizer, senses=senses)
+    groups = describe(rt, 'והרא"ש', {"רבי אשר בן יחיאל": 0.68, "רבינו אשר": 0.32})
+    assert len(groups) == 1 and groups[0]["label"] == "the Rosh" and groups[0]["probability"] == pytest.approx(1.0)
+
+
+def test_a_reading_no_class_lists_joins_the_answer_it_equals_without_the_prefix_but_never_bridges_two_classes(tokenizer):
+    senses = {'מש"כ': {"0": {"label": "what he wrote", "texts": [], "expansions": ["מה שכתב"]}}}
+    rt = make(tokenizer, senses=senses)
+    groups = describe(rt, 'מש"כ', {"ממה שכתב": 0.5, "מה שכתב": 0.45, "משכב": 0.05})
+    assert [round(g["probability"], 6) for g in groups] == [0.95, 0.05] and groups[0]["label"] == "what he wrote" and groups[0]["text"] == "ממה שכתב"
+    two = {'גמ\'': {"0": {"label": "a", "texts": [], "expansions": ["גמרא"]}}, 'בגמ\'': {"0": {"label": "b", "texts": [], "expansions": ["בגמר"]}}}
+    rt = make(tokenizer, senses=two)
+    assert len(describe(rt, "בגמ'", {"גמרא": 0.4, "בגמר": 0.4, "ובגמרא": 0.2})) >= 2
+
+
 def test_geresh_marks_do_not_make_two_answers(tokenizer):
     rt = make(tokenizer, senses={'ה"ד': {"0": {"label": "halakha 4", "texts": [], "expansions": ["הלכה ד"]}}})
     assert len(describe(rt, 'ה"ד', {"הלכה ד": 0.6, "הלכה ד'": 0.3, "הלכה ד׳": 0.1})) == 1

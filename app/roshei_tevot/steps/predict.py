@@ -23,9 +23,10 @@ What happens to a text, in order (each step is something the model does not do f
      With a `book` that has a table (book_tables.py) its readings of the token are added as candidates and boosted (`score(rows with "book")`, `expand(text, book=...)`).
   5. senses: readings that are one answer are one group, their probabilities summed and the groups ranked (`_describe`):
      - a number the token spells (`ד'`: the runtime ארבעה, the lexicon's ארבע, a sense class holding `NUMBER:4`) is one group by value, labelled "the number 4";
-     - otherwise the reading's sense class in senses.json (`sense_for`): the reading is looked up with the token's prefix taken off it (`ובגמרא` of `ובגמ'` is `גמרא`
-       of `גמ'`), bare keys before the token as written (senses.json also has prefixed keys such as `ורש"י` with classes of their own), `'` / `׳` and `"` / `״` ignored;
-     - a reading no class lists joins the readings equal to it once the token's prefix and geresh marks are taken off (`_canonical`), nothing looser:
+     - readings in one sense class of senses.json under any of the token's keys (`_sense_hits`): the reading is looked up with the token's prefix taken off it
+       (`ובגמרא` of `ובגמ'` is `גמרא` of `גמ'`), bare keys before the token as written (senses.json also has prefixed keys such as `ורש"י` with classes of their own),
+       `'` / `׳` and `"` / `״` ignored;
+     - a reading no class lists joins the answer of a reading it equals once the token's prefix and geresh marks are taken off (`_text_forms`), nothing looser:
        `רבי` / `רב`, `אליעזר` / `אלעזר` stay apart. A group's `text` is its most probable reading, `readings` all of them, most probable first.
      Each reading also carries its raw `cosine` with the context (before the prior and any book boost), and each token `top_cosine`, the largest of them: a low
      top cosine says the token is likely not an abbreviation at all (a word with quote marks, a name), which the softmax hides.
@@ -77,13 +78,17 @@ def _strip_prefix(text: str, prefix: str, bare: str) -> Optional[str]:
     return None
 
 
-def _canonical(surface: str, text: str) -> str:
-    """The reading with the token's longest attached prefix taken off and geresh marks ignored: readings equal here are one answer."""
-    for prefix, bare in sorted(parses(surface), key=lambda pb: -len(pb[0])):
-        rest = _strip_prefix(text, prefix, bare)
-        if rest is not None:
-            return _unmarked(rest)
-    return _unmarked(text)
+def _text_forms(surface: str, text: str) -> set[str]:
+    """The reading without geresh marks, and that without each attached prefix of the token (or its end) it starts with, a first word of two letters or more left:
+    `ובגמרא` of `ובגמ'` -> {ובגמרא, בגמרא, גמרא}; `ממה שכתב` of `מש"כ` -> {ממה שכתב, מה שכתב}; `בר שמעון` of `בר"ש` keeps its ב. Readings that share a form are one answer."""
+    plain = _unmarked(text)
+    out = {plain}
+    for prefix in {p for p, _b in parses(surface) if p}:
+        for k in range(len(prefix)):
+            p = prefix[k:]
+            if plain.startswith(p) and len(plain[len(p):].split(" ", 1)[0]) >= 2:
+                out.add(plain[len(p):])
+    return out
 
 
 class RosheiTevot:
@@ -157,21 +162,25 @@ class RosheiTevot:
             self._sense_of[key] = table
         return self._sense_of[key]
 
-    def sense_for(self, surface: str, expansion: str):
-        """(key, sense index) of the reading, else (None, None). The token's bare keys are tried first, the most stripped first, and the token as written last
-        (senses.json has prefixed keys such as `וכ"כ` with classes of their own, which would split a reading from its bare key's class); under a bare key the reading is
-        looked up without the prefix the token carries (`ובגמרא` under `גמ'` is `גמרא`), then as given; geresh marks (`'` `׳` `"` `״`) are ignored."""
+    def _sense_hits(self, surface: str, expansion: str) -> list[tuple[str, int]]:
+        """Every (key, sense index) the reading has among the token's keys, bare keys first (the most stripped first) and the token as written last. Under a bare key
+        the reading is looked up without the prefix the token carries (`ובגמרא` under `גמ'` is `גמרא`), then as given; geresh marks (`'` `׳` `"` `״`) are ignored."""
+        hits = []
         for prefix, bare in sorted(parses(surface), key=lambda pb: -len(pb[0])):
             table = self._expansion_to_sense(bare)
             if not table:
                 continue
             stripped = _strip_prefix(expansion, prefix, bare)
-            for form in ([stripped] if stripped else []) + [expansion]:
-                for f in (form, _unmarked(form)):
-                    idx = table.get(f)
-                    if idx is not None:
-                        return bare, idx
-        return None, None
+            idx = next((table[f] for form in ([stripped] if stripped else []) + [expansion] for f in (form, _unmarked(form)) if f in table), None)
+            if idx is not None:
+                hits.append((bare, idx))
+        return hits
+
+    def sense_for(self, surface: str, expansion: str):
+        """(key, sense index) of the reading, else (None, None): its first hit (`_sense_hits`). Bare keys come first because senses.json also has prefixed keys
+        (`וכ"כ`, `ורש"י`) with classes of their own, which would split a reading from its bare key's class."""
+        hits = self._sense_hits(surface, expansion)
+        return hits[0] if hits else (None, None)
 
     def _numeral_values(self, surface: str) -> set[int]:
         """The numbers the token spells, as written or behind a prefix (`כד'` -> {4})."""
@@ -194,36 +203,64 @@ class RosheiTevot:
         return None
 
     def _describe(self, surface: str, probs: dict[str, float], freqs: dict[str, int], cosines: Optional[dict[str, float]] = None) -> list[dict]:
-        """Group scored readings into answers, ranked by summed probability: numbers by value, then sense classes (`sense_for`), then readings equal once the
-        token's prefix and geresh marks are taken off (`_canonical`). See step 5 of the module docstring."""
+        """Group scored readings into answers, ranked by summed probability (see step 5 of the module docstring):
+          1. readings that share a sense class under any of the token's keys (`_sense_hits`: `רבי אשר בן יחיאל` under `הרא"ש` and `רבינו אשר` under both `הרא"ש` and
+             `רא"ש`), or are the same number the token spells, are one answer;
+          2. a reading with neither joins the most probable answer one of whose readings it equals once the token's prefix and geresh marks are taken off
+             (`_text_forms`), else it is an answer of its own. Two classes are never merged through such a reading."""
         values = self._numeral_values(surface)
         order = sorted(probs, key=lambda t: -probs[t])
-        gid_of: dict[str, tuple] = {}
-        meta: dict[tuple, dict] = {}
-        by_canonical: dict[str, tuple] = {}
+        parent = {t: t for t in order}
+        pos = {t: i for i, t in enumerate(order)}
+
+        def root(t):
+            while parent[t] != t:
+                parent[t] = parent[parent[t]]
+                t = parent[t]
+            return t
+
+        def union(a, b):                         # the more probable reading stays the root
+            a, b = root(a), root(b)
+            if a != b:
+                parent[max(a, b, key=pos.get)] = min(a, b, key=pos.get)
+
+        hits, numbers, owner = {}, {}, {}
         for text in order:
-            key, idx = self.sense_for(surface, text)
+            hits[text] = self._sense_hits(surface, text)
+            key, idx = hits[text][0] if hits[text] else (None, None)
             number = self._number_of(surface, text, values, key, idx)
             if number is not None:
-                gid = ("_number", number)
-                meta.setdefault(gid, {"key": None, "sense": None, "label": f"the number {number}", "kind": "number"})
-            elif idx is not None:
-                gid = (key, idx)
-                meta.setdefault(gid, {"key": key, "sense": idx, "label": self.senses.get(key, {}).get(str(idx), {}).get("label", "")})
-            else:
-                continue
-            gid_of[text] = gid
-            by_canonical.setdefault(_canonical(surface, text), gid)
+                numbers[text] = number
+            nodes = hits[text] + ([("_number", number)] if number is not None else [])
+            for node in nodes:
+                if node in owner:
+                    union(owner[node], text)
+                else:
+                    owner[node] = text
+        forms = {t: _text_forms(surface, t) for t in order}
+        matched = [t for t in order if hits[t] or t in numbers]
+        group_forms: dict[str, set] = {}
+        for t in matched:
+            group_forms.setdefault(root(t), set()).update(forms[t])
         for text in order:
-            if text not in gid_of:
-                c = _canonical(surface, text)
-                gid = by_canonical.setdefault(c, ("_text", c))
-                meta.setdefault(gid, {"key": None, "sense": None, "label": ""})
-                gid_of[text] = gid
-        groups: dict[tuple, dict] = {}
+            if text in matched:
+                continue
+            home = next((r for r, fs in group_forms.items() if fs & forms[text]), None)        # dict order: groups as their best reading came, most probable first
+            if home is None:
+                home = text
+                group_forms[home] = set()
+            parent[text] = home
+            group_forms[home] |= forms[text]
+        groups: dict[str, dict] = {}
         for text in order:                       # most probable first, so each group's readings are ranked and its `text` is its best reading
-            gid = gid_of[text]
-            g = groups.setdefault(gid, {**meta[gid], "readings": [], "probability": 0.0, "freq": 0})
+            g = groups.setdefault(root(text), {"key": None, "sense": None, "label": "", "readings": [], "probability": 0.0, "freq": 0})
+            if g["key"] is None and hits[text] and text not in numbers:
+                g["key"], g["sense"] = hits[text][0]
+            if text in numbers and g.get("kind") != "number":
+                g["label"], g["kind"] = f"the number {numbers[text]}", "number"      # a number answer is labelled as the number
+            if not g["label"]:
+                g["label"] = next((self.senses.get(k, {}).get(str(i), {}).get("label", "") for k, i in hits[text]
+                                   if self.senses.get(k, {}).get(str(i), {}).get("label")), "")
             g["probability"] += probs[text]
             g["freq"] += freqs[text]
             reading = {"text": text, "probability": probs[text], "freq": freqs[text]}
