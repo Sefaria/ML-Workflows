@@ -52,7 +52,7 @@ def test_scores_are_probabilities_over_the_readings_and_sorted(tokenizer):
     rt = make(tokenizer, prior_weight=0.5)
     out = rt.expand('אמר ר"ש אבגד')
     token = next(t for t in out["tokens"] if t["surface"] == 'ר"ש')
-    assert token["n_readings"] == 3                        # the three lexicon readings (no citation reading: the lexicon offers two or more)
+    assert token["n_readings"] == 4                        # the three lexicon readings and the citation reading `רמז ש'`
     assert sum(g["probability"] for g in token["senses"]) == pytest.approx(1.0, abs=1e-4)
     probs = [g["probability"] for g in token["senses"]]
     assert probs == sorted(probs, reverse=True)
@@ -63,7 +63,7 @@ def test_readings_of_one_sense_are_one_answer(tokenizer):
                       "1": {"label": "Rabbi Yose", "texts": ["רבי יוסי"], "expansions": ["רבי יוסי"]}}}
     rt = make(tokenizer, senses)
     token = next(t for t in rt.expand('אמר ר"ש')["tokens"] if t["surface"] == 'ר"ש')
-    assert len(token["senses"]) == 2                       # Rabbi Yose, Rabbi Yehuda (two spellings, one answer)
+    assert len(token["senses"]) == 3                       # Rabbi Yose, Rabbi Yehuda (two spellings, one answer) and the citation reading `רמז ש'`
     yehuda = next(g for g in token["senses"] if g["sense"] == 0)
     assert yehuda["label"] == "Rabbi Yehuda" and {r["text"] for r in yehuda["readings"]} == {"רבי יהודה", "רבי יהודא"}
 
@@ -150,7 +150,7 @@ def test_expand_takes_a_book_and_nothing_changes_without_a_table(tokenizer):
     with_book = next(t for t in rt.expand('אמר ר"ש אבגד', book="Some Book")["tokens"] if t["surface"] == 'ר"ש')
     without = next(t for t in rt.expand('אמר ר"ש אבגד')["tokens"] if t["surface"] == 'ר"ש')
     assert with_book["senses"][0]["text"] == "רבי שמעון"
-    assert without["n_readings"] == 3
+    assert without["n_readings"] == 4
 
 
 def test_a_family_table_serves_every_member_and_layers_under_a_volumes_own():
@@ -290,12 +290,10 @@ def test_grouping_stays_strict_about_different_words(tokenizer):
     assert len(describe(rt, 'בר"ש', {"בר שמעון": 0.5, "רבי שמעון": 0.5})) == 2          # the ב of בר is not the token's prefix: one letter would be left
 
 
-def test_citation_readings_only_when_the_lexicon_offers_fewer_than_two(tokenizer):
+def test_citation_readings_are_offered_beside_the_lexicons_own(tokenizer):
     rt = make(tokenizer)
-    assert not any(t.startswith("רמז") for t in rt.candidates('ר"ש'))                  # the lexicon has three readings of its own
-    rt.index.lexicon = Lexicon(by_surface={'ר"ש': {"רבי יוסי": 30}}, by_bare={'ר"ש': {"רבי יוסי": 30}})
     found = rt.candidates('ר"ש')
-    assert "רבי יוסי" in found and any(t.startswith("רמז") for t in found)
+    assert {"רבי יוסי", "רבי יהודה", "רבי יהודא"} <= set(found) and any(t.startswith("רמז") for t in found)
 
 
 def test_score_returns_the_raw_cosine_of_every_reading_and_the_tokens_top_cosine(tokenizer):

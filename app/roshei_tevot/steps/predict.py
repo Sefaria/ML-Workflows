@@ -313,14 +313,11 @@ class RosheiTevot:
     # ---- one token / a text -----------------------------------------------------------------------------------------------------
 
     def candidates(self, surface: str) -> dict[str, int]:
-        """{reading: frequency}: the lexicon's candidates, plus citation readings when the lexicon offers fewer than two readings of its own
-        (not for a bare numeral nor a token ending in a geresh). Pattern readings (`אות ר'`, `בסימן ח'`) otherwise steal answers from real
-        readings: dropping them was +1.2 points top-1 overall, +3 to +4 on Kaf HaChayim (experiments/book_prior/output/citation_leak.md in Sefaria/translation-engine)."""
-        own = self.index.lexicon.candidates(surface)
-        if len(own) >= 2:
-            return own
+        """{reading: frequency}: the lexicon's candidates plus citation readings (not for a bare numeral nor a token ending in a geresh).
+        Citation readings are offered even when the lexicon has readings of its own: dropping them when it offers two or more (as tried on v5b, +1.2 top-1 on
+        bt_labels there) cost v6 0.3 points on val (3,395 rows: `דף ל"ב`, `פרשה ל"ו`, `חלק ה'` lost to abbreviation readings) and 0.7 on 1,495 bt_labels rows without a book."""
         pattern = {} if (numeral_value(clean(surface)) is not None or surface.endswith("'")) else citation_readings(surface)
-        return {**pattern, **own}
+        return {**pattern, **self.index.lexicon.candidates(surface)}
 
     def score(self, rows: list[dict], prior_weight: Optional[float] = None, book_tables: Optional[BookTables] = None) -> list[dict]:
         """rows: [{surface, before, after, book?}] -> per row {senses: [sense groups, best first], n_readings, top_cosine} (no senses and no top_cosine when the
