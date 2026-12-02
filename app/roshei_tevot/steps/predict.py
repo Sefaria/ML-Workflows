@@ -276,9 +276,14 @@ class RosheiTevot:
     # ---- one token / a text -----------------------------------------------------------------------------------------------------
 
     def candidates(self, surface: str) -> dict[str, int]:
-        """{reading: frequency}: the lexicon's candidates plus citation readings (not for a bare numeral nor a token ending in a geresh)."""
+        """{reading: frequency}: the lexicon's candidates, plus citation readings when the lexicon offers fewer than two readings of its own
+        (not for a bare numeral nor a token ending in a geresh). Pattern readings (`אות ר'`, `בסימן ח'`) otherwise steal answers from real
+        readings: dropping them was +1.2 points top-1 overall, +3 to +4 on Kaf HaChayim (experiments/book_prior/output/citation_leak.md in Sefaria/translation-engine)."""
+        own = self.index.lexicon.candidates(surface)
+        if len(own) >= 2:
+            return own
         pattern = {} if (numeral_value(clean(surface)) is not None or surface.endswith("'")) else citation_readings(surface)
-        return {**pattern, **self.index.lexicon.candidates(surface)}
+        return {**pattern, **own}
 
     def score(self, rows: list[dict], prior_weight: Optional[float] = None, book_tables: Optional[BookTables] = None) -> list[dict]:
         """rows: [{surface, before, after, book?}] -> per row {senses: [sense groups, best first], n_readings, top_cosine} (no senses and no top_cosine when the

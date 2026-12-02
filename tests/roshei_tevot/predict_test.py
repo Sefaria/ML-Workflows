@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 
@@ -51,7 +52,7 @@ def test_scores_are_probabilities_over_the_readings_and_sorted(tokenizer):
     rt = make(tokenizer, prior_weight=0.5)
     out = rt.expand('אמר ר"ש אבגד')
     token = next(t for t in out["tokens"] if t["surface"] == 'ר"ש')
-    assert token["n_readings"] == 4                        # the three lexicon readings and the citation reading `רמז ש'`
+    assert token["n_readings"] == 3                        # the three lexicon readings (no citation reading: the lexicon offers two or more)
     assert sum(g["probability"] for g in token["senses"]) == pytest.approx(1.0, abs=1e-4)
     probs = [g["probability"] for g in token["senses"]]
     assert probs == sorted(probs, reverse=True)
@@ -62,7 +63,7 @@ def test_readings_of_one_sense_are_one_answer(tokenizer):
                       "1": {"label": "Rabbi Yose", "texts": ["רבי יוסי"], "expansions": ["רבי יוסי"]}}}
     rt = make(tokenizer, senses)
     token = next(t for t in rt.expand('אמר ר"ש')["tokens"] if t["surface"] == 'ר"ש')
-    assert len(token["senses"]) == 3                       # Rabbi Yose, Rabbi Yehuda (two spellings, one answer) and the citation reading `רמז ש'`
+    assert len(token["senses"]) == 2                       # Rabbi Yose, Rabbi Yehuda (two spellings, one answer)
     yehuda = next(g for g in token["senses"] if g["sense"] == 0)
     assert yehuda["label"] == "Rabbi Yehuda" and {r["text"] for r in yehuda["readings"]} == {"רבי יהודה", "רבי יהודא"}
 
@@ -149,7 +150,7 @@ def test_expand_takes_a_book_and_nothing_changes_without_a_table(tokenizer):
     with_book = next(t for t in rt.expand('אמר ר"ש אבגד', book="Some Book")["tokens"] if t["surface"] == 'ר"ש')
     without = next(t for t in rt.expand('אמר ר"ש אבגד')["tokens"] if t["surface"] == 'ר"ש')
     assert with_book["senses"][0]["text"] == "רבי שמעון"
-    assert without["n_readings"] == 4
+    assert without["n_readings"] == 3
 
 
 def test_a_family_table_serves_every_member_and_layers_under_a_volumes_own():
@@ -216,3 +217,119 @@ def test_a_context_scored_again_is_not_encoded_again(tokenizer):
     again = rt.score([row, {**row, "book": "Some Book"}])
     assert calls == [2]                                              # both contexts encoded once, the repeats came from the cache
     assert first[0]["senses"][0]["text"] == again[0]["senses"][0]["text"]
+
+
+# ---- sense grouping, citation readings, cosines --------------------------------------------------------------------------------------
+
+def describe(rt, surface, probs):
+    return rt._describe(surface, probs, {t: 0 for t in probs})
+
+
+def test_a_reading_is_looked_up_without_the_prefix_the_token_carries(tokenizer):
+    rt = make(tokenizer, senses={"גמ'": {"0": {"label": "Gemara", "texts": ["גמרא"], "expansions": ["גמרא"]}, "1": {"label": "finished", "texts": [], "expansions": ["גמר"]}}})
+    assert rt.sense_for("ובגמ'", "ובגמרא") == ("גמ'", 0)
+    groups = describe(rt, "ובגמ'", {"ובגמרא": 0.80, "גמרא": 0.18, "בגמרא": 0.01, "גמר": 0.01})
+    assert [g["label"] for g in groups] == ["Gemara", "finished"]                       # was ובגמרא 0.80 / גמרא 0.18 / בגמרא 0.01, three answers
+    assert groups[0]["probability"] == pytest.approx(0.99) and groups[0]["text"] == "ובגמרא"
+    assert [r["text"] for r in groups[0]["readings"]] == ["ובגמרא", "גמרא", "בגמרא"]
+
+
+def test_bare_keys_come_before_a_prefixed_key_with_classes_of_its_own(tokenizer):
+    senses = {'כ"כ': {"0": {"label": "so wrote", "texts": [], "expansions": ["כן כתב"]}, "1": {"label": "so much", "texts": [], "expansions": ["כל כך"]}},
+              'וכ"כ': {"4": {"label": "", "texts": [], "expansions": ["וכן כתב"]}}}
+    rt = make(tokenizer, senses=senses)
+    groups = describe(rt, 'וכ"כ', {"וכן כתב": 0.6, "כן כתב": 0.3, "וכל כך": 0.1})
+    assert [(g["key"], g["sense"], round(g["probability"], 6)) for g in groups] == [('כ"כ', 0, 0.9), ('כ"כ', 1, 0.1)]
+
+
+def test_geresh_marks_do_not_make_two_answers(tokenizer):
+    rt = make(tokenizer, senses={'ה"ד': {"0": {"label": "halakha 4", "texts": [], "expansions": ["הלכה ד"]}}})
+    assert len(describe(rt, 'ה"ד', {"הלכה ד": 0.6, "הלכה ד'": 0.3, "הלכה ד׳": 0.1})) == 1
+    groups = describe(rt, 'בסק"ג', {"בסעיף קטן ג'": 0.5, "סעיף קטן ג׳": 0.3, "סעיף קטן ג": 0.1, "בסוף קטע ג": 0.1})     # no class lists them
+    assert [round(g["probability"], 6) for g in groups] == [0.9, 0.1]
+    assert groups[0]["text"] == "בסעיף קטן ג'" and len(groups[0]["readings"]) == 3
+
+
+def test_number_readings_are_one_answer_by_value(tokenizer):
+    senses = {"ד'": {"0": {"label": "page / folio", "texts": ["דף"], "expansions": ["דף"]}, "5": {"label": "", "texts": [], "expansions": ["NUMBER:4", "ארבעת"]}}}
+    rt = make(tokenizer, senses=senses)
+    groups = describe(rt, "ד'", {"ארבעה": 0.6, "ארבע": 0.2, "ארבעת": 0.05, "דף": 0.15})
+    number = groups[0]
+    assert number["kind"] == "number" and number["label"] == "the number 4" and number["probability"] == pytest.approx(0.85)
+    assert [r["text"] for r in number["readings"]] == ["ארבעה", "ארבע", "ארבעת"]
+    assert groups[1]["label"] == "page / folio"
+    prefixed = describe(rt, "כד'", {"כארבעה": 0.5, "ארבעה": 0.3, "כדי": 0.2})            # behind a prefix too
+    assert prefixed[0]["label"] == "the number 4" and prefixed[0]["probability"] == pytest.approx(0.8)
+    assert describe(rt, 'ר"ש', {"ארבעה": 0.5, "רבי שמעון": 0.5})[0].get("kind") is None    # a number word is a number only when the token spells it
+
+
+def test_grouping_stays_strict_about_different_words(tokenizer):
+    rt = make(tokenizer)
+    rabbi = describe(rt, "ור'", {"ורבי": 0.5, "רבי": 0.3, "ורב": 0.2})
+    assert sorted(len(g["readings"]) for g in rabbi) == [1, 2] and {r["text"] for r in rabbi[0]["readings"]} == {"ורבי", "רבי"}
+    names = describe(rt, 'ור"א', {"ורבי אליעזר": 0.4, "רבי אליעזר": 0.2, "רבי אלעזר": 0.4})
+    assert sorted(len(g["readings"]) for g in names) == [1, 2]
+    assert len(describe(rt, 'בר"ש', {"בר שמעון": 0.5, "רבי שמעון": 0.5})) == 2          # the ב of בר is not the token's prefix: one letter would be left
+
+
+def test_citation_readings_only_when_the_lexicon_offers_fewer_than_two(tokenizer):
+    rt = make(tokenizer)
+    assert not any(t.startswith("רמז") for t in rt.candidates('ר"ש'))                  # the lexicon has three readings of its own
+    rt.index.lexicon = Lexicon(by_surface={'ר"ש': {"רבי יוסי": 30}}, by_bare={'ר"ש': {"רבי יוסי": 30}})
+    found = rt.candidates('ר"ש')
+    assert "רבי יוסי" in found and any(t.startswith("רמז") for t in found)
+
+
+def test_score_returns_the_raw_cosine_of_every_reading_and_the_tokens_top_cosine(tokenizer):
+    rt = make(tokenizer, prior_weight=0.0)
+    out = rt.score([{"surface": 'ר"ש', "before": "אמר", "after": "אבגד"}])[0]
+    readings = [r for g in out["senses"] for r in g["readings"]]
+    assert all(-1.0 <= r["cosine"] <= 1.0 for r in readings)
+    assert out["top_cosine"] == max(r["cosine"] for r in readings)
+    by_p = [r["text"] for r in sorted(readings, key=lambda r: -r["probability"])]
+    assert by_p == [r["text"] for r in sorted(readings, key=lambda r: -r["cosine"])]      # with no prior the softmax keeps the cosine order
+    token = next(t for t in rt.expand('אמר ר"ש אבגד')["tokens"] if t["surface"] == 'ר"ש')
+    assert "top_cosine" in token and all("cosine" in r for g in token["senses"] for r in g["readings"])
+    assert rt.score([{"surface": 'בלה"בלה', "before": "א", "after": "ב"}])[0] == {"senses": [], "n_readings": 0}
+
+
+def test_same_reading_does_not_eat_a_word_down_to_another():
+    assert same_reading("ע'", "שבעים", "עין") is False                     # not ש + ב + עין (ים / ין are one ending)
+    assert same_reading('ע"ש', "שבעים", "עין") is False
+    assert same_reading("בגמ'", "בגמרא", "גמרא") is True                    # the token's own prefix
+    assert same_reading("ובגמ'", "ובגמרא", "גמרא") is True
+    assert same_reading('כמ"ש', "וכמו שכתב", "כמו שכתב") is True            # a conjunction ו on the first word
+    assert same_reading('ת"ח', "תלמידי חכמים", "תלמידי חכמין") is True
+
+
+def test_inject_still_skips_readings_the_lexicon_already_offers():
+    tables = BookTables.single("B", {"גמ'": ["גמרא"], "ע'": ["עין"]})
+    assert tables.inject("B", "בגמ'", {"בגמרא": 5}) == {"בגמרא": 5}        # the same reading with the token's prefix
+    assert tables.inject("B", "ע'", {"שבעים": 3}) == {"שבעים": 3, "עין": 0}   # a different word: offered
+    assert tables.extra("B", "ע'", ["שבעים", "עין"]) == [0.0, 4.0]
+
+
+# ---- against a real release (735 MB): RT_RELEASE=/path/to/release python -m pytest tests/roshei_tevot/predict_test.py -k release ----------
+
+RELEASE = os.environ.get("RT_RELEASE")
+
+
+@pytest.fixture(scope="module")
+def release():
+    return RosheiTevot.from_pretrained(RELEASE, device="cpu", threads=4)
+
+
+@pytest.mark.skipif(not RELEASE, reason="set RT_RELEASE to a release folder (Sefaria/BeRTevot) to run")
+@pytest.mark.parametrize("text, surface, book, label", [
+    ('ועיין במשנה ברורה סימן תרנ"ו בסק"ג שכתב דאם אין לו אלא לחם אחד מברך עליו', 'בסק"ג', None, None),
+    ("ובגמ' אמרו שאין מערבין שמחה בשמחה ולכן אין נושאין נשים במועד", "ובגמ'", None, "Gemara"),
+    ('והרמב"ם פסק כן בפרק ג\' מהלכות שבת, וכ"כ הטור והשלחן ערוך בשם הגאונים', 'וכ"כ', "Mishnah Berurah", "so wrote"),
+    ('ומה שהקשה על דברי רש"י כבר תירצו התוספות בדבור המתחיל אמר רבא, וע"ש היטב', 'וע"ש', "Mishnah Berurah", "see there"),
+    ("ונותנין לו ד' כוסות של יין", "ד'", None, "the number 4"),
+])
+def test_release_spellings_of_one_answer_are_one_class(release, text, surface, book, label):
+    token = next(t for t in release.expand(text, book=book)["tokens"] if t["surface"] == surface)
+    top = token["senses"][0]
+    assert top["probability"] > 0.95 and len(top["readings"]) >= 2          # was split, e.g. ובגמרא 0.81 / גמרא 0.18
+    assert label is None or top["label"] == label
+    assert 0 < token["top_cosine"] <= 1
