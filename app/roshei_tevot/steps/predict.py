@@ -21,9 +21,17 @@ What happens to a text, in order (each step is something the model does not do f
   4. score: softmax over `logit_scale * cosine + prior_weight * log(1 + count)`, `count` = how many TRAIN-set examples of the key the reading labels (`train_counts.json`), as in the
      evaluation. A reading the training set never saw has count 0 and is therefore pushed down by up to `prior_weight * log(1 + the other readings' counts)`: that is the price of the prior.
      With a `book` that has a table (book_tables.py) its readings of the token are added as candidates and boosted (`score(rows with "book")`, `expand(text, book=...)`).
-  5. senses: probabilities of readings of one sense class are summed and the classes ranked.
+  5. senses: readings that are one answer are one group, their probabilities summed and the groups ranked (`_describe`):
+     - a number the token spells (`ד'`: the runtime ארבעה, the lexicon's ארבע, a sense class holding `NUMBER:4`) is one group by value, labelled "the number 4";
+     - otherwise the reading's sense class in senses.json (`sense_for`): the reading is looked up with the token's prefix taken off it (`ובגמרא` of `ובגמ'` is `גמרא`
+       of `גמ'`), bare keys before the token as written (senses.json also has prefixed keys such as `ורש"י` with classes of their own), `'` / `׳` and `"` / `״` ignored;
+     - a reading no class lists joins the readings equal to it once the token's prefix and geresh marks are taken off (`_canonical`), nothing looser:
+       `רבי` / `רב`, `אליעזר` / `אלעזר` stay apart. A group's `text` is its most probable reading, `readings` all of them, most probable first.
+     Each reading also carries its raw `cosine` with the context (before the prior and any book boost), and each token `top_cosine`, the largest of them: a low
+     top cosine says the token is likely not an abbreviation at all (a word with quote marks, a name), which the softmax hides.
 """
 import json
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -32,10 +40,11 @@ import torch
 from .book_tables import FILE as BOOK_TABLES_FILE, BookTables
 from .citations import expand as citation_readings
 from .encoding import collate_candidates, collate_queries, encode_candidate, encode_query, load_tokenizer
-from .index import ExpansionIndex, number_reading, prior
+from .index import ExpansionIndex, prior
 from .nonabbrev import is_non_abbreviation
 from .vendor.detect import detect, parses
 from .vendor.hebrew import clean, numeral_value
+from .vendor.numwords import words_value
 
 CONTEXT_WORDS = 200
 MAX_LENGTH = 512
@@ -45,6 +54,36 @@ QUERY_BATCH = 16                # contexts encoded per forward pass
 QUERY_CACHE_MAX = 50000         # cached query vectors (768 floats each) before the cache is emptied
 CONFIG_FILE = "roshei_tevot_config.json"
 COUNTS_FILE = "train_counts.json"
+MARKS = re.compile("[\"'\u05f3\u05f4]")        # geresh / gershayim, ASCII or Hebrew: `הלכה ד'` and `הלכה ד` are one reading
+NUMBER_PLACEHOLDER = "NUMBER:"                 # senses.json's stand-in for "the number the token spells" (`NUMBER:4` in a class of `ד'`)
+
+
+def _unmarked(text: str) -> str:
+    return " ".join(MARKS.sub("", text).split())
+
+
+def _strip_prefix(text: str, prefix: str, bare: str) -> Optional[str]:
+    """The reading without the token's attached prefix (or the end of it: `בגמרא` of `ובגמ'` lacks only the ו), when it starts with it and what is left still reads
+    as the bare key (its first word keeps two letters or more and starts with the key's first letter): `ובגמרא` of `ובגמ'` -> `גמרא`, but `בר שמעון` of `בר"ש` keeps its ב."""
+    letters = MARKS.sub("", bare)
+    for k in range(len(prefix)):
+        p = prefix[k:]
+        if not text.startswith(p):
+            continue
+        rest = text[len(p):]
+        first = rest.split(" ", 1)[0]
+        if len(first) >= 2 and letters and first[0] == letters[0]:
+            return rest
+    return None
+
+
+def _canonical(surface: str, text: str) -> str:
+    """The reading with the token's longest attached prefix taken off and geresh marks ignored: readings equal here are one answer."""
+    for prefix, bare in sorted(parses(surface), key=lambda pb: -len(pb[0])):
+        rest = _strip_prefix(text, prefix, bare)
+        if rest is not None:
+            return _unmarked(rest)
+    return _unmarked(text)
 
 
 class RosheiTevot:
@@ -105,39 +144,93 @@ class RosheiTevot:
     # ---- senses -----------------------------------------------------------------------------------------------------------------
 
     def _expansion_to_sense(self, key: str) -> dict[str, int]:
+        """reading -> sense index for one key: every spelling the class lists, then the same spellings without geresh marks."""
         if key not in self._sense_of:
             table: dict[str, int] = {}
-            for idx, entry in self.senses.get(key, {}).items():
+            entries = self.senses.get(key, {}).items()
+            for idx, entry in entries:
                 for text in entry["expansions"] + entry["texts"]:
                     table.setdefault(text, int(idx))
+            for idx, entry in entries:
+                for text in entry["expansions"] + entry["texts"]:
+                    table.setdefault(_unmarked(text), int(idx))
             self._sense_of[key] = table
         return self._sense_of[key]
 
     def sense_for(self, surface: str, expansion: str):
-        """(key, sense index) of the first reading key of this token whose sense table lists the expansion, else (None, None)."""
-        for key in [surface] + [bare for _, bare in parses(surface)]:
-            idx = self._expansion_to_sense(key).get(expansion)
-            if idx is not None:
-                return key, idx
+        """(key, sense index) of the reading, else (None, None). The token's bare keys are tried first, the most stripped first, and the token as written last
+        (senses.json has prefixed keys such as `וכ"כ` with classes of their own, which would split a reading from its bare key's class); under a bare key the reading is
+        looked up without the prefix the token carries (`ובגמרא` under `גמ'` is `גמרא`), then as given; geresh marks (`'` `׳` `"` `״`) are ignored."""
+        for prefix, bare in sorted(parses(surface), key=lambda pb: -len(pb[0])):
+            table = self._expansion_to_sense(bare)
+            if not table:
+                continue
+            stripped = _strip_prefix(expansion, prefix, bare)
+            for form in ([stripped] if stripped else []) + [expansion]:
+                for f in (form, _unmarked(form)):
+                    idx = table.get(f)
+                    if idx is not None:
+                        return bare, idx
         return None, None
 
-    def _describe(self, surface: str, probs: dict[str, float], freqs: dict[str, int]) -> list[dict]:
-        """Group scored readings into sense classes, ranked by summed probability."""
-        groups: dict[tuple, dict] = {}
-        for text, p in probs.items():
+    def _numeral_values(self, surface: str) -> set[int]:
+        """The numbers the token spells, as written or behind a prefix (`כד'` -> {4})."""
+        values = {numeral_value(clean(b)) for _, b in parses(surface)} | {numeral_value(clean(surface))}
+        return {v for v in values if v is not None}
+
+    def _number_of(self, surface: str, text: str, values: set[int], key: Optional[str], idx: Optional[int]) -> Optional[int]:
+        """The number this reading is, when it is one the token spells: number words (ארבעה, ארבע, וארבעה) or a reading of a class that holds `NUMBER:n`."""
+        if not values:
+            return None
+        for form in [text] + [text[len(p):] for p, _b in parses(surface) if p and text.startswith(p)]:     # כארבעה of כד': the prefix and the number
+            v = words_value(_unmarked(form))
+            if v in values:
+                return v
+        if idx is not None:
+            entry = self.senses.get(key, {}).get(str(idx), {})
+            for t in entry.get("expansions", []) + entry.get("texts", []):
+                if t.startswith(NUMBER_PLACEHOLDER) and t[len(NUMBER_PLACEHOLDER):].isdigit() and int(t[len(NUMBER_PLACEHOLDER):]) in values:
+                    return int(t[len(NUMBER_PLACEHOLDER):])
+        return None
+
+    def _describe(self, surface: str, probs: dict[str, float], freqs: dict[str, int], cosines: Optional[dict[str, float]] = None) -> list[dict]:
+        """Group scored readings into answers, ranked by summed probability: numbers by value, then sense classes (`sense_for`), then readings equal once the
+        token's prefix and geresh marks are taken off (`_canonical`). See step 5 of the module docstring."""
+        values = self._numeral_values(surface)
+        order = sorted(probs, key=lambda t: -probs[t])
+        gid_of: dict[str, tuple] = {}
+        meta: dict[tuple, dict] = {}
+        by_canonical: dict[str, tuple] = {}
+        for text in order:
             key, idx = self.sense_for(surface, text)
-            gid = (key, idx) if idx is not None else ("_single", text)
-            g = groups.setdefault(gid, {"key": key, "sense": idx, "label": "", "readings": [], "probability": 0.0, "freq": 0})
-            g["probability"] += p
+            number = self._number_of(surface, text, values, key, idx)
+            if number is not None:
+                gid = ("_number", number)
+                meta.setdefault(gid, {"key": None, "sense": None, "label": f"the number {number}", "kind": "number"})
+            elif idx is not None:
+                gid = (key, idx)
+                meta.setdefault(gid, {"key": key, "sense": idx, "label": self.senses.get(key, {}).get(str(idx), {}).get("label", "")})
+            else:
+                continue
+            gid_of[text] = gid
+            by_canonical.setdefault(_canonical(surface, text), gid)
+        for text in order:
+            if text not in gid_of:
+                c = _canonical(surface, text)
+                gid = by_canonical.setdefault(c, ("_text", c))
+                meta.setdefault(gid, {"key": None, "sense": None, "label": ""})
+                gid_of[text] = gid
+        groups: dict[tuple, dict] = {}
+        for text in order:                       # most probable first, so each group's readings are ranked and its `text` is its best reading
+            gid = gid_of[text]
+            g = groups.setdefault(gid, {**meta[gid], "readings": [], "probability": 0.0, "freq": 0})
+            g["probability"] += probs[text]
             g["freq"] += freqs[text]
-            g["readings"].append({"text": text, "probability": p, "freq": freqs[text]})
+            reading = {"text": text, "probability": probs[text], "freq": freqs[text]}
+            if cosines is not None:
+                reading["cosine"] = cosines[text]
+            g["readings"].append(reading)
         for g in groups.values():
-            if g["sense"] is not None:
-                g["label"] = self.senses.get(g["key"], {}).get(str(g["sense"]), {}).get("label", "")
-            elif len(g["readings"]) == 1 and g["readings"][0]["text"] == number_reading(surface):
-                g["label"] = f"the number {numeral_value(clean(surface))}"      # the numeral read as itself, not as an abbreviation
-                g["kind"] = "number"
-            g["readings"].sort(key=lambda r: -r["probability"])
             g["text"] = g["readings"][0]["text"]
         return sorted(groups.values(), key=lambda g: -g["probability"])
 
@@ -188,7 +281,9 @@ class RosheiTevot:
         return {**pattern, **self.index.lexicon.candidates(surface)}
 
     def score(self, rows: list[dict], prior_weight: Optional[float] = None, book_tables: Optional[BookTables] = None) -> list[dict]:
-        """rows: [{surface, before, after, book?}] -> per row {senses: [sense groups, best first], n_readings} (no senses when the lexicon offers nothing for the token).
+        """rows: [{surface, before, after, book?}] -> per row {senses: [sense groups, best first], n_readings, top_cosine} (no senses and no top_cosine when the
+        lexicon offers nothing for the token). Each reading in a group has `cosine`, its raw cosine with the context (`vectors @ query`, before the prior and the book
+        boost); `top_cosine` is the largest over the token's readings.
         A row with a `book` that has a table (`self.book_tables`, or `book_tables` given here) also gets the book's readings of the token as candidates and their boost."""
         w = self.prior_weight if prior_weight is None else prior_weight
         tables = self.book_tables if book_tables is None else book_tables
@@ -206,11 +301,13 @@ class RosheiTevot:
         for (i, found), q in zip(live, queries):
             texts = list(found)
             counts = [self.train_count(rows[i]["surface"], t) for t in texts] if self.train_counts else [found[t] for t in texts]      # without the table: library frequencies (they do not help, see the model card)
-            logits = self.scale * (self._expansion_vectors(texts) @ q) + w * torch.tensor([prior(c) for c in counts])
+            cosines = self._expansion_vectors(texts) @ q
+            logits = self.scale * cosines + w * torch.tensor([prior(c) for c in counts])
             if tables and rows[i].get("book"):
                 logits = logits + torch.tensor(tables.extra(rows[i]["book"], rows[i]["surface"], texts))
             probs = torch.softmax(logits, dim=0).tolist()
-            results[i] = {"senses": self._describe(rows[i]["surface"], dict(zip(texts, probs)), found), "n_readings": len(texts)}
+            cos = cosines.tolist()
+            results[i] = {"senses": self._describe(rows[i]["surface"], dict(zip(texts, probs)), found, dict(zip(texts, cos))), "n_readings": len(texts), "top_cosine": max(cos)}
         return results
 
     def find(self, text: str) -> tuple[str, list[dict]]:
@@ -228,7 +325,7 @@ class RosheiTevot:
         return "\n".join(lines), tokens
 
     def expand(self, text: str, prior_weight: Optional[float] = None, book: Optional[str] = None) -> dict:
-        """{text (cleaned), tokens: [{surface, start, end, senses, n_readings, ...}]}; `senses[0]` is the answer (`senses[0]["text"]` its most likely spelling).
+        """{text (cleaned), tokens: [{surface, start, end, senses, n_readings, top_cosine, ...}]}; `senses[0]` is the answer (`senses[0]["text"]` its most likely spelling).
         `book`: the English index title of the text's book, to use its table when it has one (see book_tables.py)."""
         cleaned, tokens = self.find(text)
         rows = [{"surface": t["surface"], "before": cleaned[:t["start"]], "after": cleaned[t["end"]:], "book": book} for t in tokens]
