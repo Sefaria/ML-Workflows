@@ -6,9 +6,9 @@ from typing import Optional
 import torch
 import torch.nn.functional as F
 from torch import nn
-from transformers import AutoModel, AutoTokenizer
+from transformers import AutoModel
 
-from .encoding import add_markers, marker_ids
+from .encoding import load_tokenizer as _load_tokenizer, marker_ids
 
 CONFIG_FILE = "roshei_tevot_config.json"
 HEAD_FILE = "cross_head.pt"
@@ -107,9 +107,7 @@ class CrossExpander(nn.Module):
 
 
 def load_tokenizer(path: str):
-    tokenizer = AutoTokenizer.from_pretrained(path)
-    add_markers(tokenizer)
-    return tokenizer
+    return _load_tokenizer(path)
 
 
 def _encoder_with_markers(base_model_path: str):

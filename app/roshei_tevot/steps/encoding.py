@@ -29,6 +29,26 @@ def add_markers(tokenizer) -> int:
     return tokenizer.add_special_tokens({"additional_special_tokens": MARKERS})
 
 
+def load_tokenizer(path: str):
+    """The folder's tokenizer with the marker tokens added.
+
+    Loaded from `tokenizer.json` when there is one. BEREL's file defines its own pre-tokenizer (a regex that keeps `תנ"ך` / `ר"ש` whole); transformers 5's
+    `AutoTokenizer` rebuilds a generic BertTokenizer from the vocabulary and ignores it, so abbreviations are split into pieces the model never saw: on the same
+    250 majority-band rows top-1 fell from 95.6 to 85.2 at prior weight 0 (92.8 against 97.6 at 0.5), and every test query tokenized differently. transformers 4
+    reads tokenizer.json, so loading it directly gives the same ids under both."""
+    from pathlib import Path
+
+    from transformers import AutoTokenizer, PreTrainedTokenizerFast
+
+    file = Path(path) / "tokenizer.json"
+    if file.exists():
+        tokenizer = PreTrainedTokenizerFast(tokenizer_file=str(file), unk_token="[UNK]", pad_token="[PAD]", cls_token="[CLS]", sep_token="[SEP]", mask_token="[MASK]")
+    else:
+        tokenizer = AutoTokenizer.from_pretrained(path)
+    add_markers(tokenizer)
+    return tokenizer
+
+
 def marker_ids(tokenizer) -> tuple[int, int]:
     open_id, close_id = tokenizer.convert_tokens_to_ids(MARKERS)
     if tokenizer.unk_token_id in (open_id, close_id):
