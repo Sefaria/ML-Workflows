@@ -14,6 +14,51 @@ import numpy as np
 
 TOP_SENSES = 5
 TOP_READINGS = 4
+CONTEXT_WORDS = 200          # the release's predict.CONTEXT_WORDS: encode_query keeps this many words either side
+
+
+def context_words(text: str, start: int, end: int, n: int = CONTEXT_WORDS) -> tuple[str, str]:
+    """The `before` / `after` the release would build from text[:start] / text[end:], cut to the n words encode_query keeps (it joins the last / first n
+    words of `.split()` with spaces, so passing exactly those is the same query). Without the cut every token of a long section re-splits the whole section."""
+    before, width = "", 2000
+    while True:
+        lo = max(0, start - width)
+        words = text[lo:start].split()
+        if lo > 0 and text[lo - 1].strip() and words and not text[lo].isspace():
+            words = words[1:]                       # the first word may be cut
+        if lo == 0 or len(words) >= n:
+            before = " ".join(words[-n:])
+            break
+        width *= 2
+    width = 2000
+    while True:
+        hi = min(len(text), end + width)
+        words = text[end:hi].split()
+        if hi < len(text) and words and not text[hi].isspace() and not text[hi - 1].isspace():
+            words = words[:-1]
+        if hi == len(text) or len(words) >= n:
+            return before, " ".join(words[:n])
+        width *= 2
+
+
+def speed_up(pkg) -> None:
+    """Memoize the release's pure string helpers that dominate CPU time once the encoder is on a GPU (book_tables.same_reading, vendor.detect.parses,
+    which the book tables call for every reading pair). Results are unchanged."""
+    import functools
+
+    if getattr(pkg, "_scope_speedups", False):
+        return
+    same = functools.lru_cache(maxsize=4_000_000)(pkg.book_tables.same_reading)
+    pkg.book_tables.same_reading = same
+    raw = pkg.vendor.detect.parses
+    cached = functools.lru_cache(maxsize=1_000_000)(lambda s: tuple(raw(s)))
+
+    def parses(surface):
+        return list(cached(surface))
+    for module in (pkg.book_tables, pkg.predict, pkg.index, pkg.vendor.detect):
+        if getattr(module, "parses", None) is raw:
+            module.parses = parses
+    pkg._scope_speedups = True
 
 
 def set_precision(precision: str) -> None:
@@ -58,7 +103,8 @@ class ShardScorer:
         rows = []
         for t in tokens:
             t["seg"] = bisect.bisect_right(line_starts, t["start"]) - 1
-            rows.append({"surface": t["surface"], "before": cleaned[:t["start"]], "after": cleaned[t["end"]:], "book": book})
+            before, after = context_words(cleaned, t["start"], t["end"])
+            rows.append({"surface": t["surface"], "before": before, "after": after, "book": book})
         head = {"sid": section["sid"], "index_title": title, "family": section.get("family"), "ref": section.get("ref"), "book_table": book is not None,
                 "segment_refs": section.get("segment_refs"), "text": cleaned}
         return head, tokens, rows
