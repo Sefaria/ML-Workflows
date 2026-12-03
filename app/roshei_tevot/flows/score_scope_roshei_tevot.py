@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 from roshei_tevot.steps.release import REPO, REVISION, load_release
-from roshei_tevot.steps.scope import ShardScorer, compare, passes, read_jsonl_gz, set_precision, write_jsonl_gz
+from roshei_tevot.steps.scope import ShardScorer, compare, passes, read_jsonl_gz, set_precision, speed_up, write_jsonl_gz
 from utils.gcs import blob_exists, download_blob_to_path, read_blob_text, upload_blob, write_blob_text
 from utils.slack import notify_workflow_event, slack_notified_flow
 
@@ -28,6 +28,7 @@ def load_model(precision: str, cache_root: str, revision: str, query_batch: int)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     set_precision(precision)
     rt, pkg, folder = load_release(device=device, revision=revision, cache_dir=cache_root)
+    speed_up(pkg)
     pkg.predict.QUERY_BATCH = query_batch          # contexts per forward pass (the release's default, 16, is sized for CPU)
     name = torch.cuda.get_device_name(0) if device == "cuda" else "cpu"
     print(f"BeRTevot {REPO}@{revision[:10]} on {name}, precision {precision}, query batch {query_batch}, book tables {len(rt.book_tables.titles())}")

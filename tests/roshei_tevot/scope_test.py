@@ -38,3 +38,19 @@ def test_a_run_agrees_with_itself(tokenizer):  # noqa: F811
     b, _, _ = ShardScorer(rt, precision="fp32", chunk_tokens=1, device="cpu").run(SECTIONS)
     report = compare(a, b)
     assert report["top1_agreement"] == 1.0 and report["max_delta_nap"] == 0.0 and passes(report)
+
+
+def test_context_words_are_the_words_encode_query_keeps():
+    from roshei_tevot.steps.scope import context_words
+
+    text = " ".join(f"w{i}" for i in range(5000)) + " ABBR " + "\n".join(f"x{i}" for i in range(3000))
+    s = text.index("ABBR")
+    e = s + 4
+    before, after = context_words(text, s, e, n=200)
+    assert before == " ".join(text[:s].split()[-200:]) and after == " ".join(text[e:].split()[:200])
+    short_before, short_after = context_words("a b ABBR c", 4, 8, n=200)
+    assert (short_before, short_after) == ("a b", "c")
+    for cut in range(1, 40):                      # windows that start or end inside a word
+        t = "קצר " * cut + "ארוךארוךארוך " * 500 + "X " + "מילה " * 700
+        i = t.index("X ")
+        assert context_words(t, i, i + 1, n=200) == (" ".join(t[:i].split()[-200:]), " ".join(t[i + 1:].split()[:200]))
