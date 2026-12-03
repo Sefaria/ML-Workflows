@@ -947,6 +947,50 @@ deployments:
         pod_watch_timeout_seconds: 3600
     schedules: []
 
+  # run_name is required; run it through pretrain-supervisor (deployment_name: score-scope-roshei-tevot-flow/score-scope-roshei-tevot, gpu_parameters for the rest)
+  # so a spot eviction restarts it: shards with a _SUCCESS marker are skipped. Text: export_scope.py in translation-engine (experiments/scope_run).
+  - name: score-scope-roshei-tevot
+    tags: ["roshei-tevot"]
+    description: "Run the pinned BeRTevot release (Sefaria/BeRTevot) over an exported text, per shard: every token's senses, top_cosine, not_abbreviation_p and query vector"
+    entrypoint: roshei_tevot/flows/score_scope_roshei_tevot.py:score_scope_roshei_tevot_flow
+    parameters:
+      bucket: sefaria-ml-models
+      text_prefix: roshei-tevot/scope-text/v20261203  # shard-*.jsonl.gz + manifest.json
+      shards: null  # null: every shard in the manifest
+      max_shards: null
+      max_sections: null
+      precision: fp16  # fp16 (autocast), tf32 or fp32
+      query_batch: 128
+      chunk_tokens: 2048
+      cache_root: /tmp/hf-cache
+      parity_run: null  # another run over the same shards to compare against (top-1 agreement, |delta not_abbreviation_p|)
+    work_pool:
+      name: sefaria-k8s
+      job_variables:
+        image: us-east1-docker.pkg.dev/YOUR_GKE_PROJECT/containers/mlworkflows-gpu-train:latest
+        image_pull_policy: Always
+        namespace: ml-infra
+        service_account_name: ml-workflows-runner
+        volumes: []
+        volume_mounts: []
+        tolerations:
+          - key: nvidia.com/gpu
+            operator: Exists
+            effect: NoSchedule
+          - key: sefaria-pool  # the a100-spot pool is tainted so only workloads that ask for an A100 land there
+            operator: Equal
+            value: a100
+            effect: NoSchedule
+        node_selector:
+          cloud.google.com/gke-accelerator: nvidia-tesla-a100
+          cloud.google.com/gke-provisioning: spot
+        gpu_limit: "1"
+        cpu_request: "8"
+        memory_request: 32Gi
+        memory_limit: 40Gi
+        pod_watch_timeout_seconds: 3600
+    schedules: []
+
   # run_name is required and is supplied by pretrain-supervisor (deployment_name: train-error-detector-flow/train-error-detector) so restarts reuse the same checkpoints.
   - name: train-error-detector
     tags: ["error-detection"]

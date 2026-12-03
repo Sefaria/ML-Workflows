@@ -8,10 +8,15 @@ from transformers import BertConfig, BertModel, BertTokenizerFast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "app"))
 
-from roshei_tevot.steps.encoding import add_markers  # noqa: E402
-from roshei_tevot.steps.index import ExpansionIndex, Lexicon  # noqa: E402
-from roshei_tevot.steps.predict import RosheiTevot  # noqa: E402
 from roshei_tevot.publish_hf import build_senses  # noqa: E402
+from roshei_tevot.steps.release import import_package, snapshot  # noqa: E402
+
+# The inference code is the pinned release's (steps/release.py), so these tests run against it: only its roshei_tevot/ package is downloaded (no weights).
+RELEASE_CODE = os.environ.get("RT_RELEASE_CODE")          # a local release folder instead of downloading the pinned code
+PKG = import_package(Path(RELEASE_CODE) if RELEASE_CODE else snapshot(code_only=True))
+add_markers = PKG.encoding.add_markers
+ExpansionIndex, Lexicon = PKG.index.ExpansionIndex, PKG.index.Lexicon
+RosheiTevot = PKG.predict.RosheiTevot
 
 
 @pytest.fixture()
@@ -123,7 +128,7 @@ def test_train_counts_switch_the_default_prior_on_and_a_reading_never_seen_in_tr
 
 # ---- per-book tables -------------------------------------------------------------------------------------------------------------
 
-from roshei_tevot.steps.book_tables import BookTables, same_reading  # noqa: E402
+BookTables, same_reading = PKG.book_tables.BookTables, PKG.book_tables.same_reading
 
 
 def test_same_reading_is_strict_about_words_and_lenient_about_prefixes():
@@ -196,7 +201,7 @@ def test_merged_spelling_variants_are_one_answer(tokenizer):
 def test_the_tokenizer_is_read_from_tokenizer_json_so_its_pre_tokenizer_is_kept(tmp_path):
     from tokenizers import Regex, Tokenizer, models, pre_tokenizers
 
-    from roshei_tevot.steps.encoding import load_tokenizer
+    load_tokenizer = PKG.encoding.load_tokenizer
 
     vocab = {"[PAD]": 0, "[UNK]": 1, "[CLS]": 2, "[SEP]": 3, "[MASK]": 4, 'ר"ש': 5, "אמר": 6}
     tk = Tokenizer(models.WordPiece(vocab, unk_token="[UNK]"))
