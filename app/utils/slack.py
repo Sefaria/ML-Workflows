@@ -159,6 +159,7 @@ WORKFLOW_START_DETAIL_KEYS = {
     "evaluate-ner-probe": ("report_blob", "dataset_repo", "folds", "epochs", "learning_rate"),
     "train-allusion-classifier": ("run_name", "dataset_repo", "epochs", "batch_size", "learning_rate"),
     "evaluate-allusion-classifier": ("model_prefix", "report_blob", "dataset_repo"),
+    "score-scope-roshei-tevot": ("run_name", "text_prefix", "precision", "query_batch", "max_shards", "parity_run"),
 }
 TWEMOJI_BASE_URL = "https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72"
 EVALUATION_SLACK_ICON_URL = (
