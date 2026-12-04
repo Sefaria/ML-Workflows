@@ -135,7 +135,7 @@ def mine_scope_roshei_tevot_flow(
             torch.cuda.empty_cache()
 
         # distance: how far the cluster's tokens sit below what their chosen reading normally gets (typical top_cosine of that reading minus the cluster's
-        # mean top_cosine); a cluster with no candidates at all has distance 1. Threshold: the ref_percentile-th percentile (token-weighted) of that gap over
+        # mean top_cosine); a cluster with no candidates at all has distance 1. Threshold: the ref_percentile-th percentile (over clusters) of that gap over
         # the clusters of reference surfaces, whose lexicon is complete, so ~(100 - ref_percentile)% of their tokens would be flagged by mistake.
         for c in clusters:
             r = c["majority_top"]
@@ -146,12 +146,11 @@ def mine_scope_roshei_tevot_flow(
                 c["gap"] = round(typical[r] - c["mean_top_cosine"], 4)
             else:
                 c["gap"] = None
+        # per cluster, not per token: weighting by size let the reference surfaces' big, tight clusters pull the cut down to 0.058 on scope-20261203,
+        # which flagged a quarter of all clusters
         ref = [c["gap"] for c in clusters if c["surface"] in REFERENCE and c["gap"] is not None]
-        ref_w = [c["size"] for c in clusters if c["surface"] in REFERENCE and c["gap"] is not None]
         everything = np.array([c["gap"] for c in clusters if c["gap"] is not None])
-        order = np.argsort(ref)
-        cum = np.cumsum(np.array(ref_w)[order]) / max(1, sum(ref_w))
-        thr = float(np.array(ref)[order][min(len(ref) - 1, np.searchsorted(cum, ref_percentile / 100))]) if ref else float(np.percentile(everything, 90))
+        thr = float(np.percentile(ref, ref_percentile)) if ref else float(np.percentile(everything, 90))
         for c in clusters:
             far = c["gap"] is not None and c["gap"] > thr
             c["likely_missing_reading"] = bool(far and (c["share_nap_ge_0.9"] is None or c["share_nap_ge_0.9"] < max_nap09_share) and c["share_numeral"] < 0.5)
@@ -239,7 +238,7 @@ def mine_scope_roshei_tevot_flow(
         summary = {"run": run_name, "release_revision": revision, "tokens": len(T), "surfaces": len(by_surface), "surfaces_clustered": len(frequent),
                    "tokens_in_clustered_surfaces": int((cluster_of >= 0).sum()), "clusters": len(clusters), "k_distribution": dict(sorted(ks.items())),
                    "method": f"spherical k-means k=1..{max_k}, k>1 kept when silhouette >= {min_silhouette} and every cluster >= {min_cluster}",
-                   "threshold": {"gap_above": round(thr, 4), "rule": f"{ref_percentile}th percentile (token-weighted) of the reference surfaces' cluster gaps (typical top_cosine of the chosen reading minus the cluster's mean top_cosine); also share_nap_ge_0.9 < {max_nap09_share} and share_numeral < 0.5",
+                   "threshold": {"gap_above": round(thr, 4), "rule": f"{ref_percentile}th percentile (over clusters) of the reference surfaces' cluster gaps (typical top_cosine of the chosen reading minus the cluster's mean top_cosine); also share_nap_ge_0.9 < {max_nap09_share} and share_numeral < 0.5",
                                  "reference_surfaces": REFERENCE, "reference_clusters": len(ref),
                                  "reference_gap_percentiles": {p: round(float(np.percentile(ref, p)), 4) for p in (50, 75, 90, 95, 99, 100)} if ref else None,
                                  "all_clusters_gap_percentiles": {p: round(float(np.percentile(everything, p)), 4) for p in (25, 50, 75, 90, 95, 99)},
