@@ -991,6 +991,54 @@ deployments:
         pod_watch_timeout_seconds: 3600
     schedules: []
 
+  # Mines a finished score-scope-roshei-tevot run: per-surface clusters of query vectors far from every reading (missing readings) and an uncertain,
+  # diverse labelling pool (no LLM calls). Output: gs://sefaria-ml-models/roshei-tevot/scope-runs/<run_name>/mining/.
+  - name: mine-scope-roshei-tevot
+    tags: ["roshei-tevot"]
+    description: "Cluster each frequent surface's query vectors in a scope run, flag clusters no reading explains, and build a labelling pool"
+    entrypoint: roshei_tevot/flows/mine_scope_roshei_tevot.py:mine_scope_roshei_tevot_flow
+    parameters:
+      run_name: scope-20261203
+      bucket: sefaria-ml-models
+      runs_prefix: roshei-tevot/scope-runs
+      min_count: 30
+      max_k: 6
+      min_cluster: 5
+      min_silhouette: 0.15
+      ref_percentile: 99.0
+      pool_size: 5000
+      pool_oversample: 1.25
+      per_group: 2
+      exclusions_blob: null  # {cids, context_keys, side}: already-labelled tokens to leave out of the pool
+      max_shards: null
+      cache_root: /tmp/hf-cache
+    work_pool:
+      name: sefaria-k8s
+      job_variables:
+        image: us-east1-docker.pkg.dev/YOUR_GKE_PROJECT/containers/mlworkflows-gpu-train:latest
+        image_pull_policy: Always
+        namespace: ml-infra
+        service_account_name: ml-workflows-runner
+        volumes: []
+        volume_mounts: []
+        tolerations:
+          - key: nvidia.com/gpu
+            operator: Exists
+            effect: NoSchedule
+          - key: sefaria-pool  # the a100-spot pool is tainted so only workloads that ask for an A100 land there
+            operator: Equal
+            value: a100
+            effect: NoSchedule
+        node_selector:
+          cloud.google.com/gke-accelerator: nvidia-tesla-a100
+          cloud.google.com/gke-provisioning: spot
+        gpu_limit: "1"
+        cpu_request: "8"
+        memory_request: 48Gi
+        memory_limit: 64Gi
+        pod_watch_timeout_seconds: 3600
+    schedules: []
+
   # run_name is required and is supplied by pretrain-supervisor (deployment_name: train-error-detector-flow/train-error-detector) so restarts reuse the same checkpoints.
   - name: train-error-detector
     tags: ["error-detection"]
