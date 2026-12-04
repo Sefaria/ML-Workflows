@@ -1012,6 +1012,7 @@ deployments:
       exclusions_blob: null  # {cids, context_keys, side}: already-labelled tokens to leave out of the pool
       max_shards: null
       cache_root: /tmp/hf-cache
+      output_name: mining  # folder under the run; a second run with exclusions can write elsewhere
     work_pool:
       name: sefaria-k8s
       job_variables:
