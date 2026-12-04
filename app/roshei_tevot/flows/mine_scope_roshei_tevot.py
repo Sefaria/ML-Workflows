@@ -44,6 +44,7 @@ def mine_scope_roshei_tevot_flow(
     exclusions_blob: Optional[str] = None,
     max_shards: Optional[int] = None,
     cache_root: str = "/tmp/hf-cache",
+    output_name: str = "mining",
 ) -> dict:
     """(3) Per surface with >= min_count tokens, spherical k-means of its query vectors (k by silhouette, see steps/mining.py); each cluster's centroid
     against the surface's readings (the release's candidates plus every reading the run showed for it); clusters far from every reading (below the
@@ -52,12 +53,12 @@ def mine_scope_roshei_tevot_flow(
     (4) A labelling pool: uncertain tokens (margin < 0.2, top_cosine < 0.5, no candidates, not_abbreviation_p 0.3-0.9; numerals read as numbers left out)
     spread over families, surface-clusters (at most per_group each) and works. exclusions_blob ({cids, context_keys, side}) drops labelled tokens; without it
     the pool is oversampled by pool_oversample and every case carries its pick round so it can be trimmed after filtering.
-    Writes to gs://<bucket>/<runs_prefix>/<run_name>/mining/."""
+    Writes to gs://<bucket>/<runs_prefix>/<run_name>/<output_name>/ (default mining/)."""
     import torch
 
     t0 = time.time()
     run = f"{runs_prefix}/{run_name}"
-    out = f"{run}/mining"
+    out = f"{run}/{output_name}"
     work = Path(tempfile.mkdtemp(dir="/tmp", prefix="rt-mine-"))
     try:
         device = "cuda" if torch.cuda.is_available() else "cpu"
