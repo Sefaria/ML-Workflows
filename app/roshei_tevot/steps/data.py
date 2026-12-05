@@ -81,6 +81,18 @@ def parse_fold_split(split: str) -> Optional[tuple[int, int]]:
     return int(index), int(n)
 
 
+def prepare_row(raw: dict, titles: dict, categories: dict, context_words: int) -> dict:
+    """One dataset line as training and evaluation use it: the kept fields, the dataset's candidate lists under their own names,
+    the context trimmed to `context_words` a side, and the title and category in Hebrew."""
+    row = {name: raw.get(name) for name in KEPT_FIELDS}
+    row.update({ours: raw.get(theirs) or [] for theirs, ours in DATASET_CANDIDATE_FIELDS.items()})
+    row["before"] = " ".join((row["before"] or "").split()[-context_words:])
+    row["after"] = " ".join((row["after"] or "").split()[:context_words])
+    row["title"] = titles.get(row["title"] or "", row["title"] or "")
+    row["category"] = categories.get(row["category"] or "", row["category"] or "")
+    return row
+
+
 def load_split(split: str, repo: str = DATASET_REPO, context_words: int = 100, max_rows: Optional[int] = None,
                hebrew_names: Optional[dict] = None, holdout_fold: Optional[int] = None, n_folds: int = 5) -> list[dict]:
     """Read one split, keep the fields training and evaluation use, trim the context, and put the title and category in Hebrew
@@ -104,13 +116,7 @@ def load_split(split: str, repo: str = DATASET_REPO, context_words: int = 100, m
                 continue
             if holdout_fold is not None and fold_of(raw, n_folds) == holdout_fold:
                 continue
-            row = {name: raw.get(name) for name in KEPT_FIELDS}
-            row.update({ours: raw.get(theirs) or [] for theirs, ours in DATASET_CANDIDATE_FIELDS.items()})
-            row["before"] = " ".join((row["before"] or "").split()[-context_words:])
-            row["after"] = " ".join((row["after"] or "").split()[:context_words])
-            row["title"] = titles.get(row["title"] or "", row["title"] or "")
-            row["category"] = categories.get(row["category"] or "", row["category"] or "")
-            rows.append(row)
+            rows.append(prepare_row(raw, titles, categories, context_words))
             if max_rows and len(rows) >= max_rows:
                 break
     return rows

@@ -161,6 +161,7 @@ WORKFLOW_START_DETAIL_KEYS = {
     "evaluate-allusion-classifier": ("model_prefix", "report_blob", "dataset_repo"),
     "score-scope-roshei-tevot": ("run_name", "text_prefix", "precision", "query_batch", "max_shards", "parity_run"),
     "mine-scope-roshei-tevot": ("run_name", "min_count", "max_k", "min_silhouette", "ref_percentile", "pool_size", "exclusions_blob"),
+    "filter-easy-roshei-tevot": ("source_dataset", "output_dataset", "model_prefix", "drop_fraction", "margin", "min_rows_per_sense", "keep_sources"),
 }
 TWEMOJI_BASE_URL = "https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72"
 EVALUATION_SLACK_ICON_URL = (

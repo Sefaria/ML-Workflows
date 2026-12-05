@@ -947,6 +947,58 @@ deployments:
         pod_watch_timeout_seconds: 3600
     schedules: []
 
+  # source_dataset, output_dataset and model_prefix are required, for example source_dataset gs://sefaria-ml-models/roshei-tevot/data/berel-roshei-tevot-numbers-v6,
+  # output_dataset gs://sefaria-ml-models/roshei-tevot/data/berel-roshei-tevot-numbers-v6-hard, model_prefix roshei-tevot/runs/rt-numbers-v6-siamese-2026-11-25/final.
+  # Call it directly, or through pretrain-supervisor (deployment_name: filter-easy-roshei-tevot-flow/filter-easy-roshei-tevot, gpu_parameters for the rest) to rerun
+  # after a spot eviction; a rerun starts over unless filter_report.json is already in the output.
+  - name: filter-easy-roshei-tevot
+    tags: ["roshei-tevot"]
+    description: "Score every train row a model would train on, and write a copy of the dataset whose train.jsonl leaves out a share of the rows the model already gets right with a wide margin"
+    entrypoint: roshei_tevot/flows/filter_easy_roshei_tevot.py:filter_easy_roshei_tevot_flow
+    parameters:
+      model_bucket: sefaria-ml-models
+      drop_fraction: 0.5  # share of the easy (droppable) rows to leave out
+      margin: 3.0  # gold score minus best other candidate, in model units (siamese: logit_scale * cosine, about 21 * cosine for v6); at or above it a row is easy
+      min_rows_per_sense: 20  # never take a (key, sense class) below this many training rows
+      keep_sources: []  # row sources never dropped
+      synthetic_sources: [swapped, geresh_swap]  # reported apart from real rows; filtered like them
+      seed: 0
+      context_words: null  # null: the model's training setting
+      max_length: null  # null: the model's training setting
+      candidate_source: dataset
+      min_candidates: 2  # rows with fewer candidates are passed through untouched (training drops them, or keeps one-candidate numbers)
+      prior_weight: 0.0  # add prior_weight * log(1 + train count) to scores before the margin
+      batch_size: 512
+      num_workers: 6  # DataLoader workers that tokenize beside the GPU
+      max_rows: null  # set for a smoke run: only the first max_rows rows are scored, the rest pass through
+      run_name: null  # only recorded; pretrain-supervisor always passes one
+    work_pool:
+      name: sefaria-k8s
+      job_variables:
+        image: us-east1-docker.pkg.dev/YOUR_GKE_PROJECT/containers/mlworkflows-gpu-train:latest
+        image_pull_policy: Always
+        namespace: ml-infra
+        service_account_name: ml-workflows-runner
+        volumes: []
+        volume_mounts: []
+        tolerations:
+          - key: nvidia.com/gpu
+            operator: Exists
+            effect: NoSchedule
+          - key: sefaria-pool  # the a100-spot pool is tainted so only workloads that ask for an A100 land there
+            operator: Equal
+            value: a100
+            effect: NoSchedule
+        node_selector:
+          cloud.google.com/gke-accelerator: nvidia-tesla-a100
+          cloud.google.com/gke-provisioning: spot
+        gpu_limit: "1"
+        cpu_request: "8"
+        memory_request: 48Gi
+        memory_limit: 80Gi
+        pod_watch_timeout_seconds: 3600
+    schedules: []
+
   # run_name is required; run it through pretrain-supervisor (deployment_name: score-scope-roshei-tevot-flow/score-scope-roshei-tevot, gpu_parameters for the rest)
   # so a spot eviction restarts it: shards with a _SUCCESS marker are skipped. Text: export_scope.py in translation-engine (experiments/scope_run).
   - name: score-scope-roshei-tevot

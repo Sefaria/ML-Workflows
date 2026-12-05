@@ -97,3 +97,19 @@ def download_blob_to_path(bucket_name: str, blob_path: str, local_path: str) -> 
     Path(local_path).parent.mkdir(parents=True, exist_ok=True)
     storage.Client().bucket(bucket_name).blob(blob_path).download_to_filename(local_path)
     return local_path
+
+
+def copy_prefix(src_bucket: str, src_prefix: str, dst_bucket: str, dst_prefix: str, exclude: set[str] | None = None) -> list[str]:
+    """Copy every blob under src_prefix to the same relative path under dst_prefix, server-side (byte-identical, no download).
+    `exclude` holds relative paths to skip. Returns the relative paths copied."""
+    client = storage.Client()
+    source, target = client.bucket(src_bucket), client.bucket(dst_bucket)
+    normalized = src_prefix.rstrip("/") + "/"
+    copied = []
+    for blob in client.list_blobs(source, prefix=normalized):
+        relative = blob.name[len(normalized):]
+        if not relative or relative.endswith("/") or relative in (exclude or set()):
+            continue
+        source.copy_blob(blob, target, f"{dst_prefix.rstrip('/')}/{relative}")
+        copied.append(relative)
+    return copied
