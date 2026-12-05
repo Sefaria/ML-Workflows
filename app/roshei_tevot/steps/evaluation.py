@@ -136,7 +136,7 @@ def evaluate_splits(model, tokenizer, split_rows: dict[str, list[dict]], device:
         report["splits"][split] = {
             "overall": {**summarise(items), "balanced_top1": balanced_top1(items, rows)},
             "prior_sweep": sweep[split],
-            "by_source": grouped(items, rows, lambda r: r["source"]),
+            "by_source": grouped(items, rows, lambda r: r.get("source") or "unknown"),
             "by_kind": grouped(items, rows, lambda r: r.get("kind") or "abbreviation"),
             "by_sense_share": grouped(items, rows, sense_share_band, min_rows=1),
             "by_category": grouped(items, rows, lambda r: r["category"] or ""),
