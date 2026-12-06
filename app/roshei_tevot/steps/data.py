@@ -147,10 +147,23 @@ def dataset_senses(row: dict) -> list[dict]:
 
 
 def _sense_target(row: dict, groups: list[dict]) -> Optional[str]:
-    """The unit of the row's label: its sense class, or for a label with no sense class the class whose readings match it by spelling folds."""
+    """The unit of the row's label: its sense class, or else the class whose readings match it by spelling folds.
+
+    The spelling fallback also covers a labelled sense that is not among the candidates: an unseen key's candidates come from independent
+    sources (truncated-word completions, kizur, seed), which carry no sense class, so matching by sense alone called 1,677 of 1,758 answerable
+    unseen truncations unanswerable (v7 test_unseen_keys, Dec 6 2026)."""
     if row.get("sense") is not None:
         unit = f"sense:{row['sense']}"
-        return unit if any(g["unit"] == unit for g in groups) else None
+        if any(g["unit"] == unit for g in groups):
+            return unit
+        # Strict here: same_expansion's fold_b calls any two words sharing 3 letters that differ by 2 at most the same (שזכה / שזכר / שזכו),
+        # which would make every completion of a truncated stem "right". Exact spelling first, then stem_key (matres, final forms, one prefix).
+        gold = row["base_expansion"]
+        for match in (lambda m: m == gold, lambda m: stem_key(m) == stem_key(gold)):
+            unit = next((g["unit"] for g in groups if any(match(m) for m in g["members"])), None)
+            if unit is not None:
+                return unit
+        return None
     return next((g["unit"] for g in groups if any(same_expansion(m, row["base_expansion"]) for m in g["members"])), None)
 
 
