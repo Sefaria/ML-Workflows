@@ -240,6 +240,12 @@ def test_negatives_never_include_a_spelling_of_the_target(tokenizer):
     assert batch["candidates"]["input_ids"].shape[0] == 2
 
 
+def test_a_truncation_keeps_other_completions_of_its_stem_as_negatives(tokenizer):
+    rows = [row(surface="מתני'", target="מתניתין", candidates=("מתניתין", "מתניתן", "מתניו", "מתנים"), key="מתני'") | {"kind": "truncation"}]
+    batch = SiameseCollator(tokenizer, 64)(rows)
+    assert batch["candidates"]["input_ids"].shape[0] == 3        # מתניתין, מתניו, מתנים; מתניתן is a spelling of the target
+
+
 def test_cross_collator_groups_target_first(tokenizer):
     batch = CrossCollator(tokenizer, 64)([row(), row(candidates=("רבי יוסי", "רבי יהודה", "רבי יעקב"))])
     assert batch["group"].tolist() == [0, 0, 1, 1, 1] and batch["rows"] == 2
@@ -400,6 +406,12 @@ def test_a_one_letter_numeral_with_a_geresh_has_its_number_with_or_without_a_pre
     lexicon = Lexicon(by_surface={}, by_bare={})
     assert "שלשה" in lexicon.candidates("בג'") and "שלשה" in lexicon.candidates("ג'")
     assert "ארבעה" in lexicon.candidates("מד'")
+
+
+def test_a_completion_vocab_replaces_the_feature_vocab_for_completions_only():
+    lexicon = Lexicon(by_surface={}, by_bare={}, vocab={"כתחילה": 50}, completion_vocab={"כתחילה": 50, "כתחלה": 40, "כתחילת": 9})
+    assert list(lexicon.completions("כתחי")) == ["כתחילה", "כתחילת"] and lexicon.vocab == {"כתחילה": 50}
+    assert {"כתחלה", "כתחילת"} <= set(lexicon.expansions())
 
 
 def test_sk_numeral_is_a_small_paragraph_reading():
