@@ -69,16 +69,20 @@ def fits_cached(surface: str, expansion: str) -> bool:
 
 
 class Lexicon:
-    def __init__(self, by_surface: dict[str, dict[str, int]], by_bare: dict[str, dict[str, int]], vocab: Optional[dict[str, int]] = None):
+    def __init__(self, by_surface: dict[str, dict[str, int]], by_bare: dict[str, dict[str, int]], vocab: Optional[dict[str, int]] = None,
+                 completion_vocab: Optional[dict[str, int]] = None):
         self.by_surface = by_surface
         self.by_bare = by_bare
-        self.vocab = vocab or {}                       # word -> library frequency, the words a truncated token (לכתחי') can complete to
-        self._words = sorted(self.vocab)
+        self.vocab = vocab or {}                       # word -> library frequency (token features read it); also the completions when there is no completion_vocab
+        self.completion_vocab = completion_vocab or None   # word -> corpus frequency, the words a truncated token (לכתחי') can complete to
+        self._completing = self.completion_vocab or self.vocab
+        self._words = sorted(self._completing)
         self._cache: dict[str, dict[str, int]] = {}
 
     @classmethod
-    def load(cls, path: str, vocab_path: Optional[str] = None) -> "Lexicon":
-        """Read `surface_index.jsonl`: one line per surface with its candidate expansions and their library frequency; `vocab_path` is `vocab.jsonl` ({"word", "freq"} per line)."""
+    def load(cls, path: str, vocab_path: Optional[str] = None, completion_vocab_path: Optional[str] = None) -> "Lexicon":
+        """Read `surface_index.jsonl`: one line per surface with its candidate expansions and their library frequency; `vocab_path` is `vocab.jsonl` and
+        `completion_vocab_path` is `completion_vocab.jsonl` ({"word", "freq"} per line each)."""
         by_surface: dict[str, dict[str, int]] = {}
         by_bare: dict[str, dict[str, int]] = defaultdict(dict)
         with open(path, encoding="utf-8") as handle:
@@ -89,13 +93,7 @@ class Lexicon:
                     counts[c["expansion"]] = counts.get(c["expansion"], 0) + c["freq"]
                     bare = by_bare[c["bare"]]
                     bare[c["expansion"]] = bare.get(c["expansion"], 0) + c["freq"]
-        vocab: dict[str, int] = {}
-        if vocab_path:
-            with open(vocab_path, encoding="utf-8") as handle:
-                for line in handle:
-                    row = json.loads(line)
-                    vocab[row["word"]] = row["freq"]
-        return cls(by_surface, dict(by_bare), vocab)
+        return cls(by_surface, dict(by_bare), _read_words(vocab_path), _read_words(completion_vocab_path) or None)
 
     def completions(self, stem: str) -> dict[str, int]:
         """The most frequent vocabulary words that start with the stem and are longer than it (לכתחי -> לכתחילה's bare form כתחילה, after the prefix is stripped)."""
@@ -107,8 +105,8 @@ class Lexicon:
             if len(self._words[i]) > len(stem):
                 out.append(self._words[i])
             i += 1
-        out.sort(key=lambda w: -self.vocab[w])
-        return {w: self.vocab[w] for w in out[:COMPLETION_TOP]}
+        out.sort(key=lambda w: -self._completing[w])
+        return {w: self._completing[w] for w in out[:COMPLETION_TOP]}
 
     def expansions(self) -> list[str]:
         seen: dict[str, None] = {}
@@ -117,6 +115,7 @@ class Lexicon:
                 seen.update(dict.fromkeys(counts))
         seen.update(dict.fromkeys(NUMBER_WORDS))
         seen.update(dict.fromkeys(self.vocab))
+        seen.update(dict.fromkeys(self.completion_vocab or {}))
         return list(seen)
 
     def candidates(self, surface: str) -> dict[str, int]:
@@ -145,6 +144,16 @@ class Lexicon:
         return {text: 0 for text in self.expansions() if fits_cached(surface, text)}
 
 
+def _read_words(path: Optional[str]) -> dict[str, int]:
+    words: dict[str, int] = {}
+    if path:
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                row = json.loads(line)
+                words[row["word"]] = row["freq"]
+    return words
+
+
 def prior(freq: int) -> float:
     return math.log1p(freq)
 
@@ -168,13 +177,14 @@ class ExpansionIndex:
         out.mkdir(parents=True, exist_ok=True)
         np.save(out / "embeddings.npy", self.embeddings.to(torch.float16).numpy())
         (out / "lexicon.json").write_text(json.dumps(
-            {"expansions": self.expansions, "by_surface": self.lexicon.by_surface, "by_bare": self.lexicon.by_bare, "vocab": self.lexicon.vocab}, ensure_ascii=False))
+            {"expansions": self.expansions, "by_surface": self.lexicon.by_surface, "by_bare": self.lexicon.by_bare, "vocab": self.lexicon.vocab,
+             "completion_vocab": self.lexicon.completion_vocab}, ensure_ascii=False))
 
     @classmethod
     def load(cls, directory: str) -> "ExpansionIndex":
         data = json.loads((Path(directory) / "lexicon.json").read_text())
         embeddings = torch.from_numpy(np.load(Path(directory) / "embeddings.npy")).float()
-        return cls(Lexicon(data["by_surface"], data["by_bare"], data.get("vocab")), data["expansions"], embeddings)
+        return cls(Lexicon(data["by_surface"], data["by_bare"], data.get("vocab"), data.get("completion_vocab")), data["expansions"], embeddings)
 
     def rank(self, surface: str, query: torch.Tensor, scale: float = 1.0, prior_weight: float = 0.0,
              scan_unknown: bool = False) -> list[tuple[str, float, int]]:

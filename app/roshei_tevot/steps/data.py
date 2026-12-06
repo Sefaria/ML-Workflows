@@ -47,14 +47,20 @@ def dataset_file(repo: str, filename: str) -> str:
 
 
 VOCAB_FILE = "lexicon/vocab.jsonl"
+COMPLETION_VOCAB_FILE = "lexicon/completion_vocab.jsonl"
+
+
+def _optional_file(repo: str, filename: str) -> Optional[str]:
+    try:
+        return dataset_file(repo, filename)
+    except Exception:
+        return None
 
 
 def load_lexicon(repo: str = DATASET_REPO) -> Lexicon:
-    try:
-        vocab = dataset_file(repo, VOCAB_FILE)      # the words a truncated token can complete to; datasets before v4 have none
-    except Exception:
-        vocab = None
-    return Lexicon.load(dataset_file(repo, LEXICON_FILE), vocab)
+    """The dataset's lexicon. `vocab.jsonl` (datasets from v4) is the word list the token features read; `completion_vocab.jsonl` (from v8), when present, is the
+    larger list a truncated token completes to, kept apart so those features do not shift."""
+    return Lexicon.load(dataset_file(repo, LEXICON_FILE), _optional_file(repo, VOCAB_FILE), _optional_file(repo, COMPLETION_VOCAB_FILE))
 
 
 def load_hebrew_names(repo: str = DATASET_REPO) -> dict:
@@ -260,10 +266,18 @@ class ResampledDataset(Dataset):
 
 
 def _negatives(rng: random.Random, row: dict, limit: int) -> list[str]:
-    """Other candidates of the row: other sense classes when the row has units, never a spelling of the target."""
+    """Other candidates of the row: other sense classes when the row has units, never a spelling of the target.
+
+    For a truncated word the spelling test is strict (same text or same `stem_key`): same_expansion's fold treats any two words that share 3 letters and differ by
+    at most 2 as one (מתניתין / מתניו, דרבי / דרבא), which removed about 39% of the other completions, the very choice a truncation asks the model to make."""
     units = row.get("units")
+    target = row["target"]
+    if row.get("kind") == "truncation":
+        same = lambda c: c == target or stem_key(c) == stem_key(target)
+    else:
+        same = lambda c: same_expansion(c, target)
     negatives = [c for i, c in enumerate(row["candidates"])
-                 if (units is None or units[i] != row["target_unit"]) and not same_expansion(c, row["target"])]
+                 if (units is None or units[i] != row["target_unit"]) and not same(c)]
     return rng.sample(negatives, min(limit, len(negatives)))
 
 
