@@ -196,6 +196,22 @@ def test_a_sense_the_candidates_lack_is_unanswerable_but_trainable():
     assert train[0]["target"] == "ראש חודש" and train[0]["target_unit"] == "gold:ראש חודש"
 
 
+def test_an_unseen_truncation_with_a_sense_matches_its_completion_by_spelling():
+    rows = [dataset_row(surface="שזכ'", key="שזכ'", kind="truncation", base_expansion="שזכר", sense=4,
+                        dataset_independent_candidates=["שזכה", "שזכר", "שזכו"])]
+    evaluation, report = attach_candidates(rows, None, training=False)
+    assert evaluation[0]["target"] == "שזכר" and evaluation[0]["target_unit"] == "text:שזכר" and report["gold_not_in_lexicon_lookup"] == 0
+    train, _ = attach_candidates(rows, None, training=True)
+    assert train[0]["candidates"] == ["שזכה", "שזכר", "שזכו"]          # no appended gold duplicating a candidate that is then a negative
+
+
+def test_a_missing_sense_never_matches_a_different_completion_of_the_stem():
+    rows = [dataset_row(surface="שזכ'", key="שזכ'", kind="truncation", base_expansion="שזכרנו", sense=4,
+                        dataset_independent_candidates=["שזכה", "שזכר", "שזכו"])]
+    evaluation, report = attach_candidates(rows, None, training=False)
+    assert evaluation[0]["target"] is None and report["gold_not_in_lexicon_lookup"] == 1
+
+
 def test_sense_balancing_raises_rare_senses_up_to_the_cap():
     rows = [{"key": "k", "source": "gold", "target_unit": "sense:0"}] * 99 + [{"key": "k", "source": "gold", "target_unit": "sense:1"}]
     flat = sampling_weights(rows, key_alpha=0.0, synthetic_weight=1.0)
