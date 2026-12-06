@@ -19,7 +19,7 @@ from types import ModuleType
 from typing import Optional
 
 REPO = "Sefaria/BeRTevot"
-REVISION = "d7ad37456e05691eccd1e88857c9c691e0ef6ca4"        # 2026-12-03: not_abbreviation_p head, stacked כב/כש prefixes, letter/vowel names, book tables (494 works)
+REVISION = "16d8d9a6e7829be8771dcc6efe7ba0dfa5849f71"        # 2026-12-06: v8 model, completion vocabulary (211k words) for truncated words, not-abbreviation head refitted for v8
 PACKAGE = "bertevot"                                         # module name the release's `roshei_tevot/` is imported under
 CODE_PATTERNS = ["roshei_tevot/*", "roshei_tevot/vendor/*"]
 
