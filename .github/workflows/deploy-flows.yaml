@@ -17,11 +17,12 @@ jobs:
           python-version: "3.11"
 
       - name: Install Prefect
-        run: pip install prefect>=3.0.0 prefect-gcp>=0.6.0
+        run: pip install "prefect>=3.1" "prefect-gcp>=0.6.0"
 
       - name: Deploy flows
         env:
           PREFECT_API_URL: ${{ secrets.PREFECT_API_URL }}
+          PREFECT_API_AUTH_STRING: ${{ secrets.PREFECT_API_AUTH_STRING }}
           GKE_PROJECT: ${{ secrets.DEV_GKE_PROJECT }}
         run: |
           sed -i "s/YOUR_GKE_PROJECT/${GKE_PROJECT}/g" prefect.yaml

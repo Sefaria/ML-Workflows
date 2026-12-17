@@ -16,8 +16,10 @@ prefectWorker:
     apiUrl: "https://prefect.sefaria.org/api"
   workPool:
     name: "sefaria-k8s"
-  # Reference to a K8s Secret containing an `api-key` key.
-  # Leave blank if the Prefect server requires no authentication.
-  apiKey:
-    ref: ""
-
+  # Basic-auth string ("user:password") for the self-hosted Prefect server,
+  # which checks it against PREFECT_SERVER_API_AUTH_STRING. (PREFECT_API_KEY is
+  # only for Prefect Cloud; the self-hosted server ignores it.)
+  # Blank secretName = no auth header.
+  authString:
+    secretName: "prefect-api-auth"
+    secretKey: "auth-string"

@@ -204,6 +204,7 @@ Image paths: `us-east1-docker.pkg.dev/<DEV_GKE_PROJECT>/containers/mlworkflows` 
 | `DEV_GKE_PROJECT` | GCP project name (for image registry path) |
 | `DEV_GKE_SA` | GCP service account for Workload Identity auth |
 | `PREFECT_API_URL` | URL of the self-hosted Prefect server API |
+| `PREFECT_API_AUTH_STRING` | `user:password` for the Prefect server's basic auth (same value as `PREFECT_SERVER_API_AUTH_STRING` on the server in Coolify, and the `prefect-api-auth` secret in `ml-infra`) |
 
 ## Deploying the worker
 
