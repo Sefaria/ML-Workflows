@@ -48,6 +48,9 @@ def download_records(bucket: str, blob_path: str) -> list:
     with open(local_path, encoding="utf-8") as f:
         records = [json.loads(line) for line in f if line.strip()]
     os.remove(local_path)
+    n_with_candidates = sum(1 for r in records if r.get("candidates"))
+    print(f"downloaded {len(records)} records from gs://{bucket}/{blob_path} "
+          f"({n_with_candidates} have candidates, {len(records) - n_with_candidates} do not)", flush=True)
     return records
 
 
@@ -57,6 +60,9 @@ def run_menu_stage(records: list, dest_bucket: str, run_tag: str) -> dict:
     ckpt = _checkpoint_blob(dest_bucket, run_tag, "menu_batch_id.json")
     existing = _load_batch_id(dest_bucket, ckpt)
     requests = [] if existing else build_menu_requests(records)
+    if not existing:
+        print(f"[menu] {len(requests)}/{len(records)} records have menu items "
+              f"({len(records) - len(requests)} have no Dicta candidates, skipped)", flush=True)
     if not existing and requests:
         batch = client.messages.batches.create(requests=requests)
         _save_batch_id(dest_bucket, ckpt, batch.id)
@@ -72,6 +78,10 @@ def run_judge_stage(records: list, menu_results: dict, dest_bucket: str, run_tag
     requests, filtered_by_tref = build_judge_requests(records, menu_results)
     ckpt = _checkpoint_blob(dest_bucket, run_tag, "judge_batch_id.json")
     existing = _load_batch_id(dest_bucket, ckpt)
+    if not existing:
+        n_passages_with_cands = sum(1 for cands in filtered_by_tref.values() if cands)
+        print(f"[judge] {len(requests)} judge requests across {n_passages_with_cands} passages "
+              f"(of {len(filtered_by_tref)} that reached the menu stage)", flush=True)
     if not existing and requests:
         batch = client.messages.batches.create(requests=requests)
         _save_batch_id(dest_bucket, ckpt, batch.id)

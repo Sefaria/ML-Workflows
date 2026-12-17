@@ -110,9 +110,21 @@ def submit_and_wait(client: anthropic.Anthropic, requests: list, label: str, pol
         if batch.processing_status != "in_progress":
             break
         time.sleep(poll_seconds)
-    out = {}
+    out, failed = {}, []
     for entry in client.messages.batches.results(batch.id):
-        out[entry.custom_id] = entry.result.message if entry.result.type == "succeeded" else None
+        if entry.result.type == "succeeded":
+            out[entry.custom_id] = entry.result.message
+        else:
+            out[entry.custom_id] = None
+            detail = getattr(entry.result, "error", None)
+            detail = getattr(detail, "error", detail)  # ErrorResponse.error is the typed error
+            failed.append((entry.custom_id, entry.result.type, detail))
+    if failed:
+        print(f"[{label}] {len(failed)}/{len(out)} requests did not succeed:", flush=True)
+        for custom_id, result_type, detail in failed[:20]:
+            print(f"[{label}]   {custom_id}: {result_type} - {detail}", flush=True)
+        if len(failed) > 20:
+            print(f"[{label}]   ... and {len(failed) - 20} more", flush=True)
     return batch.id, out
 
 
