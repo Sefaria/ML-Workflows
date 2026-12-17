@@ -31,11 +31,11 @@ spec:
               value: "{{ .Values.prefectWorker.server.apiUrl }}"
             - name: PREFECT_INTEGRATIONS_KUBERNETES_OBSERVER_NAMESPACES
               value: "{{ .Release.Namespace }}"
-            {{- if .Values.prefectWorker.apiKey.ref }}
-            - name: PREFECT_API_KEY
+            {{- if .Values.prefectWorker.authString.secretName }}
+            - name: PREFECT_API_AUTH_STRING
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.prefectWorker.apiKey.ref }}
-                  key: api-key
+                  name: {{ .Values.prefectWorker.authString.secretName }}
+                  key: {{ .Values.prefectWorker.authString.secretKey }}
             {{- end }}
           resources: {{ toYaml .Values.prefectWorker.resources | nindent 12 }}
