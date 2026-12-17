@@ -1401,3 +1401,29 @@ deployments:
         memory_limit: 24Gi
         pod_watch_timeout_seconds: 3600
     schedules: []
+
+  - name: run-quotation-finder
+    tags: ["quotation-detection", "translation-at-scale"]
+    description: "Run Yonadav's quotation finder's LLM stages (menu-guess + binary judge) over a GCS-staged batch of candidates via the Anthropic Batches API, for Noah's translation project's first batch (Rashi + Tosafot on Berakhot)"
+    entrypoint: quotation_detection/flows/run_quotation_finder.py:run_quotation_finder_flow
+    parameters:
+      data_bucket: sefaria-ml-models
+      candidates_blob: quotation-detection/data/berakhot_batch_candidates.jsonl
+      dest_bucket: sefaria-ml-models
+      dest_blob: quotation-detection/output/berakhot_batch_results.jsonl
+      run_tag: berakhot
+    work_pool:
+      name: sefaria-k8s
+      job_variables:
+        image: us-east1-docker.pkg.dev/YOUR_GKE_PROJECT/containers/mlworkflows:latest
+        image_pull_policy: Always
+        namespace: ml-infra
+        service_account_name: ml-workflows-runner
+        volumes: []
+        volume_mounts: []
+        cpu_request: "1"
+        memory_request: 2Gi
+        memory_limit: 4Gi
+        # the Batches API can take minutes to hours; this job mostly sleeps/polls, not a GPU/CPU workload
+        pod_watch_timeout_seconds: 86400
+    schedules: []
